@@ -218,6 +218,9 @@ def db_config():
         "reagent_chunk": int(cfg.get("reagent_chunk", 500)),
         "max_workers": int(full.get("batch_run", {}).get("max_workers") or os.cpu_count() or 4),
         "ref_dir": ref,
+        # topology cache folder under ref_dir: "topology_cache" (DeepTMHMM 1.0) or
+        # "topology_cache_v2" (DeepTMHMM2, scripts/deeptmhmm2_gpu.sh)
+        "topology_cache": cfg.get("topology_cache", "topology_cache"),
         "wb_fasta": _abs(full.get("reference_data", {}).get("protein_fasta", "")),
         "wormtagdb_notes": _abs(cfg.get("wormtagdb_notes", "data/wormtagdb_allele_notes.json")),
         "wormtagdb_strains": _abs(cfg["wormtagdb_strains"]) if cfg.get("wormtagdb_strains") else None,
@@ -844,7 +847,7 @@ def write_meta(conn, cfg, stages):
     }
     for name, path in (("pfam_scan_cache", "pfam_scan_cache/_meta.json"),
                        ("conservation_hits", "conservation_hits/_meta.json"),
-                       ("topology_cache", "topology_cache/_meta.json")):
+                       ("topology_cache", cfg["topology_cache"] + "/_meta.json")):
         f = cfg["ref_dir"] / path
         if f.exists():
             meta[name] = json.dumps(json.load(open(f)))[:2000]
@@ -944,7 +947,7 @@ def build_core(conn, proteins, wb, status, cfg, stages, workers, update=False, e
     if "scores" in stages:
         config_id, scores_config = register_scores_config(conn)
     conn.commit()
-    topo_dir = cfg["ref_dir"] / "topology_cache"
+    topo_dir = cfg["ref_dir"] / cfg["topology_cache"]
     jobs = make_jobs(proteins, status, cfg, stages, scores_config, topo_dir)
     # never fewer chunks than workers, or a small run leaves most of the pool idle
     chunk = max(1, min(cfg["chunk_size"], -(-len(jobs) // workers)))

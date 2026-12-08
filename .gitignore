@@ -92,3 +92,4 @@ docs/drive/
 
 # Local-only plan: DeepTMHMM2 proteome recompute
 docs/DEEPTMHMM2_RECOMPUTE_PLAN.md
+docs/DEEPTMHMM2_GPU_RUNBOOK.md

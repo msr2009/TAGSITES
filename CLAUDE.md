@@ -244,6 +244,11 @@ save) and moves on; Unskip restores the earlier status; skipped proteins never r
 accepted is opened (saved `selected_sites` are ignored); only accepted proteins keep their sites
 (`results_server(kept_sites=...)`).
 
+**DeepTMHMM2 recompute on the Linux GPU host** (RTX 3090, repo at
+`/mnt/PUFFERFISH/mattrich/TAGSITES`): read `docs/DEEPTMHMM2_GPU_RUNBOOK.md` (local-only) before
+running anything; `scripts/deeptmhmm2_gpu.sh` drives it, with stops after `estimate` and
+`benchmark`. Background: `docs/DEEPTMHMM2_RECOMPUTE_PLAN.md`.
+
 ## Dual-use constraint: Shiny app + standalone CLI
 
 **All scripts in `scripts/` must remain runnable from the command line independently of the Shiny app.** When refactoring script internals, never change argparse interfaces, CLI flag names, or `__main__` entry points. Only internal implementation may change (e.g. swapping a subprocess call for an in-process function call). The Shiny app calls script `main()` functions directly via `scripts/task_runners.py`; the CLI calls the same scripts as subprocesses via `scripts/run_tag_sites_from_json.py`. Both paths must produce identical outputs.

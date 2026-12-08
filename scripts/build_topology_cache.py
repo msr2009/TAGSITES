@@ -54,6 +54,16 @@ Running on the Linux / RTX 3090 box
            rsync -a remote:OUT/topology_cache/*_topology.txt data/reference/topology_cache/
        and merge the remote _meta.json "runs" entries and _skipped.tsv/_failed.tsv.
 
+DeepTMHMM2 (--model v2)
+-----------------------
+--model v2 runs deeptmhmm_runner.predict_topology_v2 (the dtm2 CLI in its own
+env, deeptmhmm.v2_* keys) and writes {deeptmhmm.v2_cache_dir, else
+out_dir/topology_cache_v2}/ — never mixed with the v1 cache. Same 4-column
+files, plus {name}_type.json (protein type, membrane types) written before the
+topology file, so a topology file always has its type beside it. The default
+model is deeptmhmm.model ("v1" when unset). scripts/deeptmhmm2_gpu.sh drives
+the whole v2 run on the Linux GPU host.
+
 Usage
 -----
     python scripts/build_topology_cache.py                  # full proteome
@@ -62,6 +72,8 @@ Usage
     python scripts/build_topology_cache.py --max-residues 30000
     python scripts/build_topology_cache.py --max-length 5000
     python scripts/build_topology_cache.py --force
+    python scripts/build_topology_cache.py --model v2 --names sample.txt
+    python scripts/build_topology_cache.py --model v2 --device cpu --cache-dir /tmp/cpu
 """
 
 import gzip
@@ -75,7 +87,8 @@ from datetime import datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
-from deeptmhmm_runner import _deeptmhmm_config, predict_topology
+from deeptmhmm_runner import (_deeptmhmm_config, _load_batch_config, deeptmhmm2_config,
+                              predict_topology, predict_topology_v2)
 from reference_data import _load_config as _load_reference_data_config
 
 DEFAULT_BATCH_SIZE = 200
@@ -99,11 +112,22 @@ def _read_fasta_records(path):
         yield name, "".join(chunks)
 
 
-def _cache_dir(ref_cfg):
+def cache_dir_for(ref_cfg, model, override=None):
+    """The cache directory for a model: override, else v2's configured cache_dir,
+    else out_dir/topology_cache (v1) or out_dir/topology_cache_v2 (v2)."""
+    if override:
+        return Path(override)
+    if model == "v2":
+        configured = _load_batch_config().get("deeptmhmm", {}).get("v2_cache_dir")
+        return Path(configured) if configured else Path(ref_cfg["out_dir"]) / "topology_cache_v2"
+    return Path(ref_cfg["out_dir"]) / "topology_cache"
+
+
+def _cache_dir(ref_cfg, model="v1", override=None):
     """Return the topology cache directory, creating it and clearing any stale
     .tmp files left behind by a killed run.
     """
-    d = Path(ref_cfg["out_dir"]) / "topology_cache"
+    d = cache_dir_for(ref_cfg, model, override)
     d.mkdir(parents=True, exist_ok=True)
     for stale in d.glob("*.tmp"):
         stale.unlink()
@@ -120,6 +144,23 @@ def _write_regions_file(path, regions):
         for region, start, stop in regions:
             print(f"DeepTMHMM\t{start}\t{stop}\t{region}", file=f)
     os.replace(tmp_path, path)
+
+
+def _write_type_file(path, info):
+    """Atomically write one sequence's DeepTMHMM2 type / membrane types as JSON."""
+    tmp_path = Path(str(path) + ".tmp")
+    tmp_path.write_text(json.dumps(info))
+    os.replace(tmp_path, path)
+
+
+def _gpu_name(python_bin):
+    """The CUDA device name as the env's torch reports it, "" when there is none."""
+    code = "import torch; print(torch.cuda.get_device_name(0) if torch.cuda.is_available() else '')"
+    try:
+        return subprocess.run([python_bin, "-c", code], capture_output=True, text=True,
+                              timeout=120).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return ""
 
 
 def _detect_device(python_bin):
@@ -190,48 +231,89 @@ def _make_batches(records, max_seqs, max_residues):
     return batches
 
 
-def _predict_isolated(batch):
+def _predict_v1(batch):
+    """v1 prediction in the (regions, types) shape v2 returns; v1 has no types."""
+    return predict_topology(batch), {}
+
+
+def _predict_isolated(batch, predict=_predict_v1):
     """Predict a batch, bisecting on failure down to single sequences. Returns
-    ({name: regions}, [(name, length, reason), ...]) where the failure list holds
-    sequences that errored alone or that DeepTMHMM left out of its output.
+    ({name: regions}, {name: type_info}, [(name, length, reason), ...]) where the
+    failure list holds sequences that errored alone or that the model left out of
+    its output.
     """
     try:
-        results = predict_topology(batch)
+        results, types = predict(batch)
     except RuntimeError as e:
         # a single sequence that still fails is the poison one: log it, move on
         if len(batch) == 1:
             name, seq = batch[0]
-            return {}, [(name, len(seq), str(e)[-300:].replace("\n", " | "))]
+            return {}, {}, [(name, len(seq), str(e)[-300:].replace("\n", " | "))]
         mid = len(batch) // 2
-        left_ok, left_bad = _predict_isolated(batch[:mid])
-        right_ok, right_bad = _predict_isolated(batch[mid:])
-        return {**left_ok, **right_ok}, left_bad + right_bad
+        left_ok, left_types, left_bad = _predict_isolated(batch[:mid], predict)
+        right_ok, right_types, right_bad = _predict_isolated(batch[mid:], predict)
+        return {**left_ok, **right_ok}, {**left_types, **right_types}, left_bad + right_bad
     ok = {name: results[name] for name, _ in batch if name in results}
     # a missing key means "not predicted", not "zero regions"
     missing = [(name, len(seq), "not in TMRs.gff3") for name, seq in batch if name not in results]
-    return ok, missing
+    return ok, types, missing
 
 
-def main(force=False, limit=None, batch_size=None, max_residues=None, max_length=None):
+def _read_names(path):
+    """Sequence names from a file, one per line (first column; # comments ignored)."""
+    names = set()
+    for line in Path(path).read_text().splitlines():
+        line = line.strip()
+        if line and not line.startswith("#"):
+            names.add(line.split()[0])
+    return names
+
+
+def main(force=False, limit=None, batch_size=None, max_residues=None, max_length=None,
+         model=None, names_file=None, cache_dir=None, device=None):
     """Predict topology for every sequence in the configured protein FASTA,
     skipping any sequence whose cache file already exists unless force=True.
     Processes shortest-first so a --limit benchmark run returns a meaningful
     per-sequence rate quickly, rather than stalling on the longest isoforms
     first. Knob defaults come from the batch config's "deeptmhmm" block.
+    model "v2" runs DeepTMHMM2 into its own cache; names_file restricts the run to
+    the listed sequence names; cache_dir and device override the config.
     """
     ref_cfg = _load_reference_data_config()
     fasta_path = Path(ref_cfg["protein_fasta"])
     if not fasta_path.exists():
         raise FileNotFoundError(f"{fasta_path} not found (reference_data.protein_fasta)")
 
-    dtm_cfg = _deeptmhmm_config()
+    block = _load_batch_config().get("deeptmhmm", {})
+    model = model or block.get("model", "v1")
+    # v1 needs install_dir/python, v2 needs v2_python; each validates only its own keys
+    if model == "v2":
+        v2_cfg = deeptmhmm2_config()
+        if device:
+            v2_cfg["device"] = device
+        dtm_cfg = block
+        python_bin = v2_cfg["python"]
+
+        def predict(batch):
+            return predict_topology_v2(batch, device=v2_cfg["device"])
+    else:
+        dtm_cfg = _deeptmhmm_config()
+        python_bin = dtm_cfg["python"]
+        predict = _predict_v1
     batch_size = batch_size or dtm_cfg.get("batch_size") or DEFAULT_BATCH_SIZE
     max_residues = max_residues or dtm_cfg.get("batch_residues") or DEFAULT_BATCH_RESIDUES
     max_length = max_length or dtm_cfg.get("max_length")
 
-    cache_dir = _cache_dir(ref_cfg)
+    cache_dir = _cache_dir(ref_cfg, model, cache_dir)
 
     all_records = list(_read_fasta_records(fasta_path))
+    if names_file:
+        wanted = _read_names(names_file)
+        all_records = [(name, seq) for name, seq in all_records if name in wanted]
+        unknown = wanted - {name for name, _ in all_records}
+        if unknown:
+            print(f"[build_topology_cache] warning: {len(unknown)} names not in the FASTA, "
+                  f"e.g. {sorted(unknown)[:3]}")
     # single directory listing instead of one .exists() stat per isoform —
     # out_dir may be a network-mounted volume, where thousands of individual
     # stat() calls in a loop is drastically slower than one listdir (see
@@ -274,18 +356,30 @@ def main(force=False, limit=None, batch_size=None, max_residues=None, max_length
     run = {
         "host": platform.node(),
         "machine": platform.machine(),
-        "device": _detect_device(dtm_cfg["python"]),
+        "model": model,
+        "device": _detect_device(python_bin),
         "started": datetime.now().isoformat(timespec="seconds"),
         "deeptmhmm_config": dtm_cfg,
         "max_length": max_length,
+        "batch_size": batch_size,
+        "batch_residues": max_residues,
+        "names_file": str(names_file) if names_file else None,
+        "n_residues": sum(len(s) for _, s in todo),
     }
+    if model == "v2":
+        # the device actually requested, beside what torch could see
+        run.update({"requested_device": v2_cfg["device"], "gpu": _gpu_name(python_bin),
+                    "v2_sha": v2_cfg["sha"], "threads": v2_cfg["threads"]})
     n_done, n_with_hits, n_failed = 0, 0, 0
     start_time = time.time()
     try:
         for i, batch in enumerate(batches):
             batch_time = time.time()
-            ok, failed = _predict_isolated(batch)
+            ok, types, failed = _predict_isolated(batch, predict)
             for name, regions in ok.items():
+                # type first: the topology file is the "done" marker the resume check reads
+                if name in types:
+                    _write_type_file(cache_dir / f"{name}_type.json", types[name])
                 _write_regions_file(cache_dir / f"{name}_topology.txt", regions)
                 if regions:
                     n_with_hits += 1
@@ -354,6 +448,28 @@ if __name__ == "__main__":
         help="skip (and log to _skipped.tsv) sequences longer than this "
         "(default: deeptmhmm.max_length in config, else no cap)",
     )
+    parser.add_argument(
+        "--model",
+        choices=["v1", "v2"],
+        default=None,
+        help="DeepTMHMM 1.0 (v1) or DeepTMHMM2 (v2) (default: deeptmhmm.model, else v1)",
+    )
+    parser.add_argument(
+        "--names",
+        default=None,
+        help="file of sequence names (one per line); predict only those",
+    )
+    parser.add_argument(
+        "--cache-dir",
+        default=None,
+        help="write the cache here instead of the configured directory",
+    )
+    parser.add_argument(
+        "--device",
+        choices=["cpu", "cuda"],
+        default=None,
+        help="v2 only: override deeptmhmm.device",
+    )
     args = parser.parse_args()
     main(
         force=args.force,
@@ -361,4 +477,8 @@ if __name__ == "__main__":
         batch_size=args.batch_size,
         max_residues=args.max_residues,
         max_length=args.max_length,
+        model=args.model,
+        names_file=args.names,
+        cache_dir=args.cache_dir,
+        device=args.device,
     )
