@@ -350,7 +350,7 @@
       "params": {
         "sources": ["UniProt", "Phobius", "DeepTMHMM"],
         "include_descriptions": ["Transmembrane", "Signal peptide", "Propeptide", "Transit peptide",
-                                 "TMhelix", "signal"]
+                                 "TMhelix", "signal", "transit_peptide", "reentrant"]
       }
     },
     {

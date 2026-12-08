@@ -41,6 +41,8 @@ source .venv/bin/activate          # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
 ```
 
+`pybiolib` (in `requirements.txt`) serves the topology task: DeepTMHMM2 runs on BioLib, so no local model is installed. Jobs are anonymous; set `BIOLIB_TOKEN` or create a gitignored `biolib.local.json` (`{"token": "..."}`) to use an account. Install it with pip, not the bioconda recipe, which downgrades `requests` and `urllib3`.
+
 ### Version pins
 
 Python 3.10, `numpy=1.26.*`, `scikit-learn=1.0.2` and `lightgbm=3.3.5` are deliberate. All four

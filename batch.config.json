@@ -7,7 +7,7 @@
     "structure": "remote",
     "genewise": "remote",
     "conservation": "remote",
-    "topology": "deeptmhmm",
+    "topology": "remote",
     "offtarget_region": "local"
   },
 
@@ -53,6 +53,14 @@
     "batch_size": 200,
     "batch_residues": 60000,
     "max_length": null
+  },
+
+  "topology_remote": {
+    "_comment": "scripts/topology_remote.py: DeepTMHMM2 on BioLib via pybiolib (anonymous jobs; BIOLIB_TOKEN or biolib.local.json for an account). app is pinned to one version because DeepTMHMM2 is a 0.0.x build. args are appended after the fasta and the output directory, which must be named results (set in code). deadline_s is the wall-clock budget per job; poll_s the status poll interval.",
+    "app": "DTU/DeepTMHMM2:0.0.18",
+    "args": ["--simplify-io"],
+    "deadline_s": 900,
+    "poll_s": 5
   },
 
   "proteome_db": {

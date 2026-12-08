@@ -41,6 +41,10 @@ data/*
 # deploy.sh. TAGSITES_UCSC_API_KEY overrides it for CLI and local runs.
 ucsc.local.json
 
+# Optional BioLib API token for scripts/topology_remote.py ({"token": ...}); bundled in
+# the deploy like ucsc.local.json, so keep it out of git
+biolib.local.json
+
 # Local override for batch.config.json (see scripts/providers.py's
 # TAGSITES_BATCH_CONFIG) — machine-specific batch-mode settings that must
 # never silently become the committed backend defaults the Shiny app reads.
@@ -85,3 +89,6 @@ LINES-TO-HEATMAPS.md
 # Recipient-specific setup note (not shipped)
 docs/LOCAL_DATABASE_JORGENSEN.md
 docs/drive/
+
+# Local-only plan: DeepTMHMM2 proteome recompute
+docs/DEEPTMHMM2_RECOMPUTE_PLAN.md

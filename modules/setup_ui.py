@@ -37,6 +37,7 @@ TASK_DESCRIPTIONS = {
     "modifications": "Identifies post-translational modification sites (phosphorylation, ubiquitination, etc.) by regex pattern matching.",
     "domains":       "Annotates protein domains and functional families via the EBI InterPro API.",
     "uniprot":       "Fetches curated UniProt features (lipidation, propeptides, binding sites, PTMs, ...) that may indicate an untaggable region.",
+    "topology":      "Predicts signal peptides, mitochondrial / chloroplast transit peptides and transmembrane helices (DeepTMHMM2). The protein sequence is sent to BioLib (DTU's hosting service) for the prediction.",
     "scores":        "Computes a sliding-window amino acid property score (e.g. hydrophobicity) along the sequence.",
 }
 
@@ -378,6 +379,9 @@ def setup_ui():
                                    " — AlphaFold model: pLDDT confidence, solvent accessibility, "
                                    "secondary structure."),
                         ui.tags.li(ui.tags.strong("Domains"), " — InterPro / Pfam domain calls."),
+                        ui.tags.li(ui.tags.strong("Topology"),
+                                   " — DeepTMHMM2 (run on BioLib): signal and transit peptides, "
+                                   "transmembrane helices and pore loops, inside / outside regions."),
                         ui.tags.li(ui.tags.strong("Annotations"),
                                    " — curated UniProt features (modified residues, lipidation, "
                                    "topology, binding sites) plus motif-based modification sites."),

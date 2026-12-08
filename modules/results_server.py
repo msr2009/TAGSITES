@@ -119,13 +119,14 @@ def _build_colors_and_legend(track, task_name, scheme, aa_df, range_df, seq_len,
 
 
 # topology labels (Phobius / DeepTMHMM) whose Tag checkbox starts unchecked (masked)
-_TOPOLOGY_DEFAULT_OFF = {"Signal peptide", "Transmembrane", "signal", "TMhelix"}
+_TOPOLOGY_DEFAULT_OFF = {"Signal peptide", "Transmembrane", "signal", "TMhelix",
+                         "transit_peptide", "reentrant"}
 # batch app: topology labels set by the Site filters' signal / transmembrane switches
 # (dropped from the topology Tag matrix there), and the hard-mask descriptions each lifts
-_SIGNAL_LABELS = {"Signal peptide", "signal"}
-_TM_LABELS = {"Transmembrane", "TMhelix"}
-_SIGNAL_LIFT = {"Signal peptide", "signal", "Transit peptide"}
-_TM_LIFT = {"Transmembrane", "TMhelix"}
+_SIGNAL_LABELS = {"Signal peptide", "signal", "transit_peptide"}
+_TM_LABELS = {"Transmembrane", "TMhelix", "reentrant"}
+_SIGNAL_LIFT = {"Signal peptide", "signal", "Transit peptide", "transit_peptide"}
+_TM_LIFT = {"Transmembrane", "TMhelix", "reentrant"}
 # defaults of the batch site filters missing from older batch files
 _INSIDE_LABELS = {"Cytoplasmic", "inside"}
 _OUTSIDE_LABELS = {"Non-cytoplasmic", "outside"}

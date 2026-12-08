@@ -463,4 +463,5 @@ Note rsconnect only ignores `__pycache__/` at the top level, so nested ones need
 - **NCBI Datasets + efetch** (every RefSeq transcript's exons/CDS for the gene model) — `scripts/ncbi_gene_model.py`, `scripts/ncbi_rest.py`
 - **AlphaFold DB** — `scripts/existing_AF_model.py`
 - **UniProt REST** (entry fetch + checksum lookup + batched ortholog sequence fetch, up to 1000 accessions per call via `fetch_fastas`) — `scripts/uniprot_api.py`, used by `scripts/uniprot_features.py`, `scripts/existing_AF_model.py` and `scripts/conservation_remote.py`
+- **BioLib** (DeepTMHMM2 topology: signal and transit peptides, TM helices; `pybiolib`, anonymous jobs, app pinned in `topology_remote`) — `scripts/topology_remote.py`. The output directory argument must be `results`: any other name returns a bundled CLV3_ARATH example, so the ids are checked. Jobs take 30 s to several minutes depending on BioLib's queue.
 - **UniProt taxonomy** — `uniprot_species.flat.txt` (local flat file, ~1.7MB)

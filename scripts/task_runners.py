@@ -179,6 +179,21 @@ def run_domains(args, report=None, job_id_cb=None, resume_job_ids=None):
     )
 
 
+def run_topology(args, report=None, job_id_cb=None, resume_job_ids=None):
+    """Run topology.main() (the configured topology backend) from a JSON args dict."""
+    import topology
+    return topology.main(
+        fasta_in      = _str(args.get("input_file") or args.get("fasta")),
+        email         = _str(args.get("email")),
+        workingdir    = _str(args.get("working_dir")),
+        clients_folder= str(_SCRIPTS) + "/",
+        outputfile    = _str(args.get("output")),
+        report        = report,
+        job_id_cb     = job_id_cb,
+        resume_job_ids = resume_job_ids,
+    )
+
+
 def run_uniprot(args, report=None, job_id_cb=None, resume_job_ids=None):
     """Run uniprot_features.main() from a JSON args dict."""
     import uniprot_features
@@ -279,6 +294,7 @@ TASK_RUNNERS = {
     "plddt":         run_plddt,
     "modifications": run_modifications,
     "domains":       run_domains,
+    "topology":      run_topology,
     "uniprot":       run_uniprot,
     "scores":        run_scores,
     "reagents":      run_reagents,

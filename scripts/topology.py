@@ -3,14 +3,13 @@ topology.py
 
 CLI entry point for protein topology annotation (transmembrane helices,
 signal peptides, inside/outside orientation). Delegates to a backend resolved
-by scripts/providers.py — scripts/topology_deeptmhmm.py (local DeepTMHMM) by
-default, since no remote topology backend exists yet. A future
-topology_remote.py could wrap a Phobius-only EBI submission without any
-caller here changing.
+by scripts/providers.py — scripts/topology_remote.py (DeepTMHMM2 on BioLib) by
+default, or scripts/topology_deeptmhmm.py (local DeepTMHMM 1.0) when a batch config
+selects it.
 
-Not part of task_definitions.json's default_tasks — DeepTMHMM is far more
-expensive per protein than the other default analyses (an ESM1b transformer
-pass plus a 5-model CRF ensemble), so it is opt-in.
+Part of task_definitions.json's default_tasks. The local backend is far more expensive per
+protein than the other analyses (an ESM1b transformer pass plus a 5-model CRF ensemble), so
+batch configs that select it fill a bulk cache instead of predicting per run.
 
 Parameters:
     - fasta_in (str): name of fasta file containing seq
@@ -32,10 +31,10 @@ from providers import resolve
 
 def main(fasta_in, email, workingdir, clients_folder, outputfile, report=None,
          job_id_cb=None, resume_job_ids=None):
-    """Run topology annotation via the configured backend (local DeepTMHMM by
+    """Run topology annotation via the configured backend (BioLib DeepTMHMM2 by
     default); same signature as every other task script.
     """
-    backend_main = resolve("topology", default="deeptmhmm")
+    backend_main = resolve("topology", default="remote")
     return backend_main(fasta_in, email, workingdir, clients_folder, outputfile,
                          report=report, job_id_cb=job_id_cb, resume_job_ids=resume_job_ids)
 

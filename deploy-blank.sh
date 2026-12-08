@@ -84,6 +84,7 @@ EXCLUDES=(
   -x 'deploy-blank.sh'
   -x 'PLAN.md'
   -x 'docs/LOCAL_DATABASE_JORGENSEN.md'
+  -x 'docs/DEEPTMHMM2_RECOMPUTE_PLAN.md'
   -x 'docs/drive/'
 
   # ── Caches and editor leftovers ─────────────────────────────────────────

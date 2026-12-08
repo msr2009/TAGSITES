@@ -19,7 +19,8 @@
 		{ "label": "AF2",     "type": "plddt",         "args": { "existing_AF2": 1 } },
 		{ "label": "MODS",    "type": "modifications", "args": {} },
 		{ "label": "DOMAINS", "type": "domains",       "args": {} },
-		{ "label": "UNIPROT", "type": "uniprot",       "args": {} }
+		{ "label": "UNIPROT", "type": "uniprot",       "args": {} },
+		{ "label": "TOPOLOGY", "type": "topology",     "args": {} }
 	],
 
 	"tasks": {

@@ -140,8 +140,8 @@ def with_extra_criteria(config, extra):
 # each group lifts together because the config matches descriptions as case-insensitive
 # substrings ("signal" also matches "Signal peptide")
 _HARD_MASK_TOPOLOGY_GROUPS = [
-    {"Signal peptide", "signal"},
-    {"Transmembrane", "TMhelix"},
+    {"Signal peptide", "signal", "transit_peptide"},
+    {"Transmembrane", "TMhelix", "reentrant"},
 ]
 
 

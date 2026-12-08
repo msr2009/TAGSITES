@@ -30,7 +30,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 from providers import _load_config as _load_batch_config
 
-_KNOWN_REGIONS = {"inside", "outside", "TMhelix", "signal", "periplasm", "Beta sheet"}
+_KNOWN_REGIONS = {"inside", "outside", "TMhelix", "signal", "periplasm", "Beta sheet",
+                  "transit_peptide", "reentrant", "interfacial"}
 
 
 def _deeptmhmm_config():
@@ -68,6 +69,30 @@ def _parse_tmrs_gff3(path):
             if len(fields) < 4:
                 continue
             seq_id, region, start, stop = fields[0], fields[1], fields[2], fields[3]
+            if region not in _KNOWN_REGIONS:
+                print(f"[deeptmhmm_runner] warning: unrecognized region '{region}' for {seq_id}",
+                      file=sys.stderr)
+            results.setdefault(seq_id, []).append((region, int(start), int(stop)))
+    return results
+
+
+def parse_tmrs_gff3_v2(path):
+    """Read a DeepTMHMM2 TMRs.gff3 into {seq_id: [(region, start, stop), ...]}."""
+    results = {}
+    with open(path) as f:
+        for line in f:
+            line = line.rstrip("\n")
+            # "## <id> Length: N" announces a record, so a record with no rows still appears
+            if line.startswith("## ") and "Length:" in line:
+                results.setdefault(line[3:].split(" Length:")[0].strip(), [])
+                continue
+            if not line or line.startswith("#") or line == "//":
+                continue
+            # v2 rows: id, source, region, start, end, then four "." columns
+            fields = line.split("\t")
+            if len(fields) < 5:
+                continue
+            seq_id, region, start, stop = fields[0], fields[2], fields[3], fields[4]
             if region not in _KNOWN_REGIONS:
                 print(f"[deeptmhmm_runner] warning: unrecognized region '{region}' for {seq_id}",
                       file=sys.stderr)
