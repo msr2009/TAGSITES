@@ -10,6 +10,7 @@ import asyncio
 import json
 import os
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -24,7 +25,8 @@ import run_status as _run_status
 from task_runners import TASK_RUNNERS, afdb_presearch
 from progress import make_status_reporter, report as _progress_report
 
-from modules.progress_logic import display_params, parse_run, status_label
+from modules.progress_logic import (display_params, loaded_unfinished_line, parse_run,
+                                    resume_outcome_line, status_label)
 from modules.setup_ui import label_with_tip
 from modules.json_card import json_upload_card as _json_upload_card
 
@@ -54,6 +56,9 @@ def _param_grid(args, global_block, analysis=None):
         cells.append(ui.div(str(v) if v != "" else "—", class_="param-value"))
     return ui.div(*cells, class_="param-grid")
 
+
+# analyses whose runner reattaches to a saved remote job (EBI, BioLib) via resume_job_ids
+RESUMABLE = ("blast", "domains", "topology", "reagents")
 
 # the two pseudo-tasks shown for a run loaded from the proteome database
 DB_TASKS = ("Analyses_db", "Reagents_db")
@@ -87,12 +92,18 @@ def _build_body(task, global_block, entry):
             id=f"task-log-{task['id']}",
         )
     )
-    children.append(
-        ui.input_action_button(
-            f"rerun_{task['id']}", "↻ Re-run",
-            class_="btn-outline-warning btn-sm mt-2",
-        )
-    )
+    buttons = [ui.input_action_button(
+        f"rerun_{task['id']}", "↻ Re-run",
+        class_="btn-outline-warning btn-sm mt-2 me-2",
+        title="Submit a new job, abandoning any job already submitted",
+    )]
+    if task.get("analysis") in RESUMABLE:
+        buttons.append(ui.input_action_button(
+            f"check_{task['id']}", "⟳ Check status",
+            class_="btn-outline-secondary btn-sm mt-2",
+            title="Check the already-submitted job once; fetch its results if it has finished",
+        ))
+    children.append(ui.div(*buttons))
     return ui.div(*children)
 
 
@@ -118,6 +129,28 @@ def progress_server(input, output, session, shared_json, shared_results_trigger,
     # is clicked, so the (still in-flight) prior attempt's eventual result is
     # recognized as stale and discarded instead of overwriting the new attempt
     _task_gen = {}
+
+    # {tid: number of _run_one threads alive in THIS session}. A "running" status read
+    # from a reopened bundle has no thread behind it; only this tells the two apart.
+    _live = {}
+    _live_lock = threading.Lock()
+
+    def _live_change(tid, delta):
+        """Count a _run_one thread for tid in (+1) or out (-1)."""
+        with _live_lock:
+            _live[tid] = _live.get(tid, 0) + delta
+            if _live[tid] <= 0:
+                _live.pop(tid, None)
+
+    def _is_live(tid):
+        """True while a thread of this session is actually running tid."""
+        with _live_lock:
+            return _live.get(tid, 0) > 0
+
+    def _any_live():
+        """True while any task has a thread running in this session."""
+        with _live_lock:
+            return bool(_live)
 
     # {tid: resume_seq last shown as a toast} — avoids re-notifying on every 2 s poll
     _resume_seq_seen = {}
@@ -165,6 +198,16 @@ def progress_server(input, output, session, shared_json, shared_results_trigger,
                                             status="success" if is_db else "pending", job_ids=[],
                                             message="", output=t["output"],
                                             log="loaded from a saved run" if is_db else "")
+                elif (not is_db and entry.get("status") in ("running", "queued")
+                      and not _is_live(t["id"])):
+                    # unfinished at save time and nothing in this session is working on it:
+                    # say so in the log, and stop calling it "running"
+                    note = loaded_unfinished_line(entry)
+                    log = entry.get("log", "")
+                    if not log.rstrip().endswith(note):
+                        log = (log + "\n" if log else "") + note
+                    _run_status.update_task(wd, rn, t["id"], status="queued", log=log,
+                                            message=note)
         _parsed_path.set(path)
 
     # ── upload handler ─────────────────────────────────────────────────────────
@@ -242,16 +285,23 @@ def progress_server(input, output, session, shared_json, shared_results_trigger,
                                 started_at=time.time())
         reporter = make_status_reporter(wd, rn, tid, log)
 
+        _live_change(tid, +1)
         try:
             result = runner(args, report=reporter, job_id_cb=job_id_cb, resume_job_ids=resume_job_ids)
             if not _is_current_attempt(tid, gen):
                 # a newer re-run attempt has superseded this one — drop its result
                 return
             ebi_status = result.get("ebi_status") if isinstance(result, dict) else None
+            if ebi_status in ("pending", "expired"):
+                # never leave the log ending on "Checking previously-submitted…"
+                stage = _run_status.load_status(wd, rn).get(tid, {}).get("stage", "")
+                _progress_report(reporter, resume_outcome_line(
+                    ebi_status, result.get("detail"), resume_job_ids), stage=stage,
+                    level="warning" if ebi_status == "expired" else "info")
             if ebi_status == "pending":
                 _run_status.update_task(wd, rn, tid, status="queued",
                                         message=f"Still processing at EBI ({result.get('detail')}); "
-                                                "check again later.",
+                                                "click Check status to check again.",
                                         resume_note="pending", resume_seq=resume_seq)
             elif ebi_status == "expired":
                 _run_status.update_task(wd, rn, tid, status="failed",
@@ -279,6 +329,8 @@ def progress_server(input, output, session, shared_json, shared_results_trigger,
             _run_status.update_task(wd, rn, tid, status="failed", message=str(exc),
                                     log="\n".join(log), stage="failed",
                                     resume_note=None, resume_seq=resume_seq)
+        finally:
+            _live_change(tid, -1)
 
     # ── run-button state ───────────────────────────────────────────────────────
 
@@ -288,6 +340,9 @@ def progress_server(input, output, session, shared_json, shared_results_trigger,
         has_json   = bool(shared_json.get())
         is_running = (run_all_tasks.status() == "running" or
                       run_single_task.status() == "running")
+        # a restarted attempt runs outside both extended tasks; the status poll re-checks it
+        _current_status()
+        is_running = is_running or _any_live()
         # a precomputed run has nothing to execute
         disabled   = not has_json or is_running or db_mode.get()
         ui.update_action_button("run_analysis", disabled=disabled)
@@ -380,7 +435,9 @@ def progress_server(input, output, session, shared_json, shared_results_trigger,
         if wd and rn:
             for t in task_list.get():
                 if t["id"] in rerun_set:
-                    _run_status.update_task(wd, rn, t["id"], status="queued", log="", stage="")
+                    # a re-run submits a new job; Run (empty rerun_set) still reattaches
+                    _run_status.update_task(wd, rn, t["id"], status="queued", log="", stage="",
+                                            job_ids=[])
         for t in task_list.get():
             try:
                 _click_baseline[t["id"]] = input[f"rerun_{t['id']}"]() or 0
@@ -421,7 +478,10 @@ def progress_server(input, output, session, shared_json, shared_results_trigger,
                 clicks = 0
             if clicks > _click_baseline.get(tid, 0):
                 newly_clicked.add(tid)
-                _click_baseline[tid] = clicks
+            # always track the last value seen, including drops: loading another run
+            # re-renders the accordion, the new buttons restart at 0, and a baseline
+            # kept from the old buttons' higher count would swallow the next clicks
+            _click_baseline[tid] = clicks
 
         if not newly_clicked:
             return
@@ -431,7 +491,8 @@ def progress_server(input, output, session, shared_json, shared_results_trigger,
         wd, rn = working_dir.get(), run_name.get()
         status = _run_status.load_status(wd, rn) if (wd and rn) else {}
         currently_running = {tid for tid in newly_clicked
-                             if status.get(tid, {}).get("status") == "running"}
+                             if status.get(tid, {}).get("status") == "running"
+                             and _is_live(tid)}
         launch_now = newly_clicked - currently_running
 
         if currently_running:
@@ -449,12 +510,64 @@ def progress_server(input, output, session, shared_json, shared_results_trigger,
                 if task is not None and wd and rn:
                     asyncio.ensure_future(loop.run_in_executor(None, _run_one, task, wd, rn, gen))
 
+        if launch_now and wd and rn:
+            # Re-run means a new submission: forget the saved job so _run_one cannot reattach
+            for tid in launch_now:
+                _run_status.update_task(wd, rn, tid, job_ids=[])
         if launch_now:
             # launch immediately if the single-task runner is free; otherwise queue
             if run_single_task.status() != "running":
                 _launch_single(launch_now)
             else:
                 _pending_single.set(_pending_single.get() | frozenset(launch_now))
+
+    # {tid: last Check status click count seen}; tracks drops like _click_baseline
+    _check_seen = {}
+
+    @reactive.effect
+    def _sync_check_clicks():
+        """Check status: reattach to the saved job once (no resubmission), or explain why not."""
+        tasks = task_list.get()
+        clicked = set()
+        for t in tasks:
+            if t.get("analysis") not in RESUMABLE:
+                continue
+            tid = t["id"]
+            try:
+                clicks = input[f"check_{tid}"]() or 0
+            except Exception:
+                clicks = 0
+            if clicks > _check_seen.get(tid, 0):
+                clicked.add(tid)
+            _check_seen[tid] = clicks
+        if not clicked:
+            return
+        wd, rn = working_dir.get(), run_name.get()
+        if not wd or not rn:
+            return
+        status = _run_status.load_status(wd, rn)
+        launch = set()
+        # each clicked task: nothing to check, already being polled, or reattach now
+        for tid in clicked:
+            entry = status.get(tid, {})
+            label = tid.rsplit("_", 1)[0]
+            if _is_live(tid):
+                ui.notification_show(f"{label}: already being checked in this session.",
+                                     type="message", duration=5)
+            elif entry.get("status") == "success":
+                ui.notification_show(f"{label}: already finished; nothing to check.",
+                                     type="message", duration=5)
+            elif not any(entry.get("job_ids") or []):
+                ui.notification_show(f"{label}: no submitted job to check; use Re-run to "
+                                     "submit one.", type="warning", duration=6)
+            else:
+                launch.add(tid)
+        if not launch:
+            return
+        if run_single_task.status() != "running":
+            _launch_single(launch)
+        else:
+            _pending_single.set(_pending_single.get() | frozenset(launch))
 
     @reactive.effect
     def _flush_pending_single():
@@ -598,7 +711,7 @@ def progress_server(input, output, session, shared_json, shared_results_trigger,
             _resume_seq_seen[tid] = seq
             label = tid.rsplit("_", 1)[0]
             if note == "pending":
-                ui.notification_show(f"{label}: still running at EBI — check again later.",
+                ui.notification_show(f"{label}: still running at EBI — click Check status later.",
                                      type="message", duration=6)
             elif note == "expired":
                 ui.notification_show(f"{label}: no results at EBI (job expired or was not "
@@ -663,7 +776,7 @@ def progress_server(input, output, session, shared_json, shared_results_trigger,
     def _current_status():
         """Re-read the status file; auto-refreshes every 2 s while any tasks are running."""
         if (run_all_tasks.status() == "running" or
-                run_single_task.status() == "running"):
+                run_single_task.status() == "running" or _any_live()):
             reactive.invalidate_later(2)
         wd, rn = working_dir.get(), run_name.get()
         if not wd or not rn:
