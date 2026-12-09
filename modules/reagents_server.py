@@ -21,6 +21,7 @@ from reagent_sequences import (
     ascii_diagram,
     build_custom_pcr_primers,
     check_recut_risk,
+    RESTORED_DESC,
     design_genotyping_primers,
     design_pcr_primers,
     phos_sides,
@@ -1386,14 +1387,18 @@ def reagents_server(input, output, session, shared_json, shared_sites):
             rs3 = _rs3_display(row)
             offt = _offtarget_display(row)
 
+            # an insertion call is void when the insert rebuilds the guide target
+            restored = (str(row["recut_block_method"]) == "insertion"
+                        and recut_risk.get(gid, False))
             meta_cells = []
             for label, val in [
                 ("Spacer", str(row["spacer"])),
                 ("PAM", str(row["pam_seq"])),
                 ("Strand", str(row["guide_strand"])),
                 ("Distance (bp)", str(dist)),
-                ("Recut block", str(row["recut_block_method"])),
-                ("Mutation", str(row["mutation_desc"]) or "—"),
+                ("Recut block", "insertion (restores target)" if restored
+                 else str(row["recut_block_method"])),
+                ("Mutation", RESTORED_DESC if restored else (str(row["mutation_desc"]) or "—")),
             ] + ([(label_with_tip("RS3 score", _RS3_TIP), rs3[2])] if rs3 else []) \
               + [(label_with_tip("Off-targets", _OT_TIP), offt[2])] \
               + ([("Isoforms", specificity)] if specificity else []):

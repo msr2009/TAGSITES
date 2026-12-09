@@ -195,6 +195,9 @@ def reconstruct_wt_arms(left_arm, right_arm, insert_pos, method, mutation_desc):
 
 # ── Recut risk check ─────────────────────────────────────────────────────────
 
+# shown in place of "re-cutting impossible" when the insert rebuilds spacer + PAM
+RESTORED_DESC = 'insert restores the PAM/target at the junction; re-cutting possible'
+
 def check_recut_risk(left_arm, right_arm, insert_seq, spacer, pam_seq, guide_strand):
     """Return True if inserting insert_seq reconstitutes the guide target at the repair junction.
 
@@ -1084,7 +1087,12 @@ def ascii_diagram(guide_row, left_arm, right_arm, left_wt=None, right_wt=None,
     guide_line = pfx + ''.join(s if s else ' ' for s in guide_slots)
 
     # ── Footer ────────────────────────────────────────────────────────────────
-    if mutation_desc and recut_method not in ('none', ''):
+    if (recut_method == 'insertion' and insert_seq
+            and check_recut_risk(left_arm, right_arm, insert_seq, str(guide_row['spacer']),
+                                 pam_seq, strand)):
+        # the insert itself rebuilds the target, so the seed-disruption claim does not hold
+        recut_str = _esc('insertion: ' + RESTORED_DESC)
+    elif mutation_desc and recut_method not in ('none', ''):
         recut_str = '{}: {}'.format(_esc(recut_method), _esc(mutation_desc))
     elif recut_method == 'none':
         recut_str = 'no PAM disruption'
