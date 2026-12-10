@@ -7,9 +7,10 @@ simple lookup: scripts/proteome_db.py reads it. Tables:
 
   ingest   proteins, wb_transcripts, features, residues, conservation_summary,
            isoforms, isoform_spans, run_status, meta
-  scores   score_configs, site_scores, curated_sites  (the app's own scorer, so values
-           match the app exactly; suggested sites are NOT stored - the app recomputes them
-           from site_scores on load, and a stored copy only goes stale)
+  scores   curated_sites, wormtagdb  (tag-site SCORES are NOT stored: a stored copy goes
+           stale on every scores.config.json change. proteome_db.get_scores() computes them
+           on demand from the database with the app's own scorer, deterministically, and
+           the app does the same on load. The stage keeps its name for the CLI)
   reagents regions, insertion_sites, guides, site_guides, edits, genotyping_primers,
            reagent_status  (normalised so the four ~1 kb arm columns are never stored;
            arms are regenerated from the genome, see proteome_db.regenerate_arms)
@@ -30,8 +31,9 @@ Conventions, all recorded in the `meta` table:
     files from earlier failed attempts); an empty ok file means "ran, found nothing"
   * numbers are stored as scaled integers (SCALE) to keep ~16M residue rows small
   * modification ranges are stored with an INCLUSIVE stop: regex_sites.py writes
-    match.end()+1, one past the last residue. The app's scorer still sees the raw file, so
-    site_scores match the app, which treats those ranges as one residue too long
+    match.end()+1, one past the last residue. proteome_export writes the stop back as the
+    raw (exclusive) value, so scores computed from the database match the app's, which
+    treats those ranges as one residue too long
   * residues.hydrophobicity is the Kyte-Doolittle track exactly as the app positions it:
     row i of {id}_scores.tsv -> pos i+1 (the window START, not its centre)
   * residues.conservation: row i of the .jsd -> pos i+1; the -1000 gap sentinel is NULL
@@ -40,10 +42,7 @@ Matt Rich, 2026
 """
 
 import argparse
-import contextlib
 import csv
-import hashlib
-import io
 import json
 import math
 import os
@@ -66,7 +65,7 @@ from paired_features import split_paired_rows  # noqa: E402
 
 # value x scale, rounded to int
 SCALE = {"conservation": 100000, "hydrophobicity": 10000, "plddt": 100, "rsasa": 10000,
-         "struct_hydro": 10000, "score": 100}
+         "struct_hydro": 10000}
 
 # per-protein files written by proteome_run.build_tasks_for_protein
 SUFFIX = {"domains": "_domains.txt", "modifications": "_mods.txt",
@@ -81,16 +80,16 @@ SCALES_WITH = {
     "curated_sites": "fixed", "wormtagdb": "fixed",
     "regions": "proteins", "guides": "proteins", "edits": "proteins",
     "reagent_status": "proteins",
-    "features": "residues", "residues": "residues", "site_scores": "residues",
+    "features": "residues", "residues": "residues",
     "insertion_sites": "residues", "site_guides": "residues",
     "genotyping_primers": "residues",
-    "wb_transcripts": "fixed", "meta": "fixed", "score_configs": "fixed",
+    "wb_transcripts": "fixed", "meta": "fixed",
     "sequence_aliases": "proteins",
 }
 STAGE_TABLES = {
     "ingest": ["proteins", "wb_transcripts", "features", "residues", "conservation_summary",
                "isoforms", "isoform_spans", "run_status", "meta", "sequence_aliases"],
-    "scores": ["score_configs", "site_scores", "curated_sites", "wormtagdb"],
+    "scores": ["curated_sites", "wormtagdb"],
     "reagents": ["regions", "insertion_sites", "guides", "site_guides", "edits",
                  "genotyping_primers", "reagent_status"],
 }
@@ -122,12 +121,6 @@ SCHEMA = {
         pid INTEGER PRIMARY KEY, status TEXT, domains TEXT, plddt TEXT, modifications TEXT,
         uniprot TEXT, scores TEXT, blast TEXT, timestamp REAL)""",
     "meta": "CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT)",
-    "score_configs": """CREATE TABLE score_configs (
-        config_id INTEGER PRIMARY KEY, hash TEXT UNIQUE, json TEXT, criteria TEXT,
-        max_score REAL)""",
-    "site_scores": """CREATE TABLE site_scores (
-        config_id INTEGER, pid INTEGER, pos INTEGER, score INTEGER, masked INTEGER,
-        bits INTEGER, missing INTEGER, PRIMARY KEY (config_id, pid, pos)) WITHOUT ROWID""",
     "curated_sites": """CREATE TABLE curated_sites (
         pid INTEGER, wb_gene TEXT, gene TEXT, allele TEXT, pos INTEGER, verified INTEGER,
         note TEXT, source TEXT)""",
@@ -186,7 +179,6 @@ CHILD_TABLES = {
     # run_status is not listed: it is rewritten by INSERT OR REPLACE before parsing starts,
     # so deleting it here would remove the row that was just written
     "ingest": ["features", "residues", "conservation_summary", "isoforms", "isoform_spans"],
-    "scores": ["site_scores"],
     "reagents": ["regions", "insertion_sites", "guides", "site_guides",
                  "genotyping_primers", "reagent_status"],
 }
@@ -422,53 +414,6 @@ def _isoform_rows(path):
     return isos, spans
 
 
-def _reagents_frame(job):
-    """The per-residue reagent columns the scorer reads, or None when none were designed."""
-    import pandas as pd
-
-    rows = job.get("reagents")
-    if not rows:
-        return None   # no design: the guide/splice criteria stay "missing", as in the app
-    return pd.DataFrame(rows, columns=["residue_index", "distance", "dist_to_5p_splice",
-                                       "dist_to_3p_splice"])
-
-
-def _score_protein(job, files):
-    """Per-residue tag-site scores for one protein via the app's own scorer."""
-    from config import RESULTS_TYPE_DICT
-    from utils.results import load_data_from_json
-    from utils.scoring import score_tag_sites
-
-    tasks = {}
-    for task in ("blast", "plddt", "scores", "domains", "modifications", "uniprot"):
-        if files.get(task):
-            tasks[task] = {"type": task, "args": {"output": files[task]}}
-    if files.get("topology"):
-        tasks["topology"] = {"type": "topology", "args": {"output": files["topology"]}}
-    # the loader prints a line for every missing file; the batch does not need them
-    with contextlib.redirect_stdout(io.StringIO()):
-        aa_df, range_df, _, _ = load_data_from_json({"tasks": tasks}, RESULTS_TYPE_DICT)
-        scores = score_tag_sites(aa_df, range_df, job["sequence"], _reagents_frame(job),
-                                 job["scores_config"])
-    from utils.scoring import PARTIAL_CREDIT_FLOOR, satisfaction
-
-    keys = [c["key"] for c in job["scores_config"]["criteria"]]
-    rows = []
-    for pos, rec in scores.iterrows():
-        bits = missing = 0
-        for i, k in enumerate(keys):
-            v = rec[k]
-            if v is None or (isinstance(v, float) and math.isnan(v)):
-                missing |= 1 << i
-            # a graded criterion cannot fit in a bit: it is stored as "earned at least half
-            # its weight", and its exact value rides in the score column at 0.01 resolution
-            elif satisfaction(v) >= PARTIAL_CREDIT_FLOOR:
-                bits |= 1 << i
-        rows.append((int(pos), int(round(float(rec["score"]) * SCALE["score"])),
-                     int(bool(rec["masked"])), bits, missing))
-    return rows
-
-
 def parse_protein(job):
     """Read one protein's files; return every row for the requested stages.
 
@@ -477,7 +422,7 @@ def parse_protein(job):
     """
     t_start = time.time()
     out = {"pid": job["pid"], "errors": [], "features": [], "residues": [], "summary": None,
-           "isoforms": [], "spans": [], "site_scores": [], "seconds": 0.0}
+           "isoforms": [], "spans": [], "seconds": 0.0}
     folder, pid_ = Path(job["folder"]), job["id"]
     ok = {t: job["tasks"].get(t) == "ok" for t in TASKS}
     path = {t: str(folder / (pid_ + SUFFIX[t])) for t in TASKS}
@@ -557,13 +502,6 @@ def parse_protein(job):
                 attempt("isoforms", isos)
         out["residues"] = [(pos, *vals) for pos, vals in sorted(values.items())]
 
-    if "scores" in job["stages"]:
-        files = {t: path[t] for t in TASKS if ok[t]}
-        files["topology"] = job.get("topology_file")
-        try:
-            out["site_scores"] = _score_protein(job, files)
-        except Exception as e:
-            out["errors"].append("scoring: {}: {}".format(type(e).__name__, e))
     out["seconds"] = time.time() - t_start
     return out
 
@@ -582,11 +520,24 @@ def create_schema(conn, tables=None):
             conn.execute(ddl.replace("CREATE TABLE", "CREATE TABLE IF NOT EXISTS", 1))
 
 
+# tables older builds wrote and this one no longer does; --update drops them
+RETIRED_TABLES = ["site_scores", "score_configs", "tag_sites"]
+
+
 def upgrade_schema(conn):
-    """Add columns introduced after a database was first built (so --update can reuse it)."""
+    """Bring an older database up to this schema (so --update can reuse it).
+
+    Adds columns introduced since it was built, and drops retired tables: stored tag-site
+    scores went stale on every scores.config.json change, and proteome_db.get_scores()
+    now computes them on demand.
+    """
     cols = {r[1] for r in conn.execute("PRAGMA table_info(proteins)")}
     if cols and "sequence_differs" not in cols:
         conn.execute("ALTER TABLE proteins ADD COLUMN sequence_differs INTEGER DEFAULT 0")
+    dropped = [t for t in RETIRED_TABLES if table_in(conn, t)]
+    for t in dropped:
+        conn.execute("DROP TABLE {}".format(t))
+    return dropped
 
 
 def create_indexes(conn):
@@ -603,14 +554,8 @@ def table_in(conn, name):
 
 def delete_children(conn, pid, stage):
     """Remove one protein's rows from the stage's per-protein tables (for --update)."""
-    for t in CHILD_TABLES[stage]:
-        if not table_in(conn, t):
-            continue
-        # site_scores' key leads with config_id, so a pid-only delete scans every row
-        if t == "site_scores":
-            conn.execute("DELETE FROM site_scores WHERE config_id IN "
-                         "(SELECT config_id FROM score_configs) AND pid=?", (pid,))
-        else:
+    for t in CHILD_TABLES.get(stage, []):
+        if table_in(conn, t):
             conn.execute("DELETE FROM {} WHERE pid=?".format(t), (pid,))
 
 
@@ -686,7 +631,7 @@ def write_aliases(conn, proteins):
     return len(rows)
 
 
-def write_result(conn, res, stage_set, config_id):
+def write_result(conn, res, stage_set):
     """Insert one parsed protein's rows."""
     pid = res["pid"]
     if "ingest" in stage_set:
@@ -701,26 +646,6 @@ def write_result(conn, res, stage_set, config_id):
                          [(pid, *r) for r in res["isoforms"]])
         conn.executemany("INSERT INTO isoform_spans VALUES (?,?,?,?,?,?)",
                          [(pid, *r) for r in res["spans"]])
-    if "scores" in stage_set:
-        conn.executemany("INSERT INTO site_scores VALUES (?,?,?,?,?,?,?)",
-                         [(config_id, pid, *r) for r in res["site_scores"]])
-
-
-def register_scores_config(conn):
-    """Insert the current scores.config.json (once, by hash); returns (config_id, config)."""
-    from utils.scoring import load_scoring_config, score_max
-
-    config = load_scoring_config()
-    text = json.dumps(config, sort_keys=True)
-    digest = hashlib.sha1(text.encode()).hexdigest()[:12]
-    row = conn.execute("SELECT config_id FROM score_configs WHERE hash=?", (digest,)).fetchone()
-    if row:
-        return row[0], config
-    cur = conn.execute("INSERT INTO score_configs (hash, json, criteria, max_score) "
-                       "VALUES (?,?,?,?)",
-                       (digest, text, json.dumps([c["key"] for c in config["criteria"]]),
-                        score_max(config)))
-    return cur.lastrowid, config
 
 
 def load_curated_sites(conn, proteins, paths):
@@ -856,7 +781,7 @@ def write_meta(conn, cfg, stages):
 
 # ── stages ────────────────────────────────────────────────────────────────────
 
-def make_jobs(proteins, status, cfg, stages, scores_config, topo_dir):
+def make_jobs(proteins, status, cfg, stages, topo_dir):
     """One job dict per protein for the worker pool."""
     jobs = []
     for p in proteins:
@@ -869,45 +794,23 @@ def make_jobs(proteins, status, cfg, stages, scores_config, topo_dir):
         jobs.append({"pid": p["pid"], "id": p["id"], "sequence": p["sequence"],
                      "folder": str(cfg["run_dir"] / p["id"]), "run_dir": str(cfg["run_dir"]),
                      "tasks": status.get(p["id"], {}).get("tasks", {}), "stages": stages,
-                     "topology_file": topo, "scores_config": scores_config})
+                     "topology_file": topo})
     return jobs
 
 
-def fetch_reagent_rows(conn, jobs):
-    """Attach each job's per-residue (nearest guide distance, splice distances) rows."""
-    by_pid = {j["pid"]: [] for j in jobs}
-    for batch in range(0, len(jobs), 500):
-        pids = [j["pid"] for j in jobs[batch:batch + 500]]
-        # only residues with a guide, as in the reagents TSV; negatives are sentinels
-        for pid, res, dist, d5, d3 in conn.execute(
-                "SELECT i.pid, i.residue_index, MIN(CASE WHEN s.distance >= 0 THEN s.distance END),"
-                " i.dist_to_5p_splice, i.dist_to_3p_splice FROM insertion_sites i"
-                " JOIN site_guides s ON s.pid = i.pid AND s.residue_index = i.residue_index"
-                " WHERE i.pid IN ({}) GROUP BY i.pid, i.residue_index".format(
-                    ",".join("?" * len(pids))), pids):
-            by_pid[pid].append((res, dist, d5, d3))
-    for j in jobs:
-        j["reagents"] = by_pid[j["pid"]]
-
-
-def run_parse(conn, jobs, stages, workers, chunk, config_id, update=False, progress=True):
+def run_parse(conn, jobs, stages, workers, chunk, update=False, progress=True):
     """Parse jobs in worker processes and insert their rows; returns the error list."""
     stage_set = set(stages)
     chunks = [jobs[i:i + chunk] for i in range(0, len(jobs), chunk)]
-    # scoring sees the designed reagents when the database has any
-    with_reagents = "scores" in stage_set and \
-        conn.execute("SELECT 1 FROM site_guides LIMIT 1").fetchone() is not None
     errors, done, t0, busy = [], 0, time.time(), 0.0
     pending, queue = set(), iter(chunks)
     with ProcessPoolExecutor(max_workers=workers) as pool:
-        # a bounded window keeps only a few chunks' reagent rows in memory at once
+        # a bounded window keeps only a few chunks' results in memory at once
         while True:
             while len(pending) < workers * 2:
                 c = next(queue, None)
                 if c is None:
                     break
-                if with_reagents:
-                    fetch_reagent_rows(conn, c)
                 pending.add(pool.submit(parse_chunk, c))
             if not pending:
                 break
@@ -917,7 +820,7 @@ def run_parse(conn, jobs, stages, workers, chunk, config_id, update=False, progr
                 if update:
                     for s in stage_set:
                         delete_children(conn, res["pid"], s)
-                write_result(conn, res, stage_set, config_id)
+                write_result(conn, res, stage_set)
                 errors.extend("{}: {}".format(res["pid"], e) for e in res["errors"])
                 busy += res["seconds"]
                 done += 1
@@ -932,26 +835,31 @@ def run_parse(conn, jobs, stages, workers, chunk, config_id, update=False, progr
 def build_core(conn, proteins, wb, status, cfg, stages, workers, update=False, everyone=None):
     """Ingest/scores stages into an open connection; returns (errors, seconds).
 
+    Only ingest parses protein folders; scores (curated sites, wormtagdb) reads no folder.
+
     `proteins` are the ones to parse; `everyone` (default: the same list) is every protein,
     used for the proteins/wb_transcripts tables so a subset update cannot break their links.
     """
     t0 = time.time()
     create_schema(conn)
-    upgrade_schema(conn)
+    build_core.retired = upgrade_schema(conn)
+    if build_core.retired:
+        print("[build_proteome_db] dropped retired table(s): {}".format(
+            ", ".join(build_core.retired)), flush=True)
     insert_proteins(conn, everyone or proteins, wb, status, cfg["run_dir"])
     if "ingest" in stages:
         n_alias = write_aliases(conn, everyone or proteins)
         print("[build_proteome_db] sequence aliases: {}".format(n_alias), flush=True)
     write_status(conn, proteins, status)
-    config_id, scores_config = (None, None)
-    if "scores" in stages:
-        config_id, scores_config = register_scores_config(conn)
     conn.commit()
-    topo_dir = cfg["ref_dir"] / cfg["topology_cache"]
-    jobs = make_jobs(proteins, status, cfg, stages, scores_config, topo_dir)
-    # never fewer chunks than workers, or a small run leaves most of the pool idle
-    chunk = max(1, min(cfg["chunk_size"], -(-len(jobs) // workers)))
-    errors = run_parse(conn, jobs, stages, workers, chunk, config_id, update)
+    errors = []
+    run_parse.busy_seconds = 0.0
+    if "ingest" in stages:
+        topo_dir = cfg["ref_dir"] / cfg["topology_cache"]
+        jobs = make_jobs(proteins, status, cfg, stages, topo_dir)
+        # never fewer chunks than workers, or a small run leaves most of the pool idle
+        chunk = max(1, min(cfg["chunk_size"], -(-len(jobs) // workers)))
+        errors = run_parse(conn, jobs, stages, workers, chunk, update)
     if "scores" in stages:
         # after the parse, so a reparse cannot race the curated rows written here
         n_ok, n_all = load_curated_sites(conn, everyone or proteins, cfg["curated_sites"])
@@ -1397,6 +1305,9 @@ def build(args, cfg, proteins, wb, status):
     create_indexes(conn)
     write_meta(conn, cfg, stages)
     conn.commit()
+    if getattr(build_core, "retired", None):
+        print("[build_proteome_db] VACUUM to reclaim the dropped tables' space", flush=True)
+        conn.execute("VACUUM")
     conn.close()
     cfg["path"].parent.mkdir(parents=True, exist_ok=True)
     tmp = cfg["path"].with_suffix(".sqlite3.tmp")

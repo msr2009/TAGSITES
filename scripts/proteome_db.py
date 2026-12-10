@@ -3,7 +3,8 @@ proteome_db.py
 
 Read-only lookup over the SQLite file built by scripts/build_proteome_db.py: find a protein
 by accession, gene name or WormBase name, then pull its features, per-residue tracks,
-tag-site scores, suggested sites, isoforms, run status and reagents as DataFrames, or run
+tag-site scores (computed on demand, never stored), curated sites, isoforms, run status and
+reagents as DataFrames, or run
 any SQL with query(). The file is opened read-only and immutable because SQLite locking is
 unreliable on network volumes.
 
@@ -19,6 +20,7 @@ Matt Rich, 2026
 
 import argparse
 import functools
+import hashlib
 import json
 import sqlite3
 import sys
@@ -230,27 +232,61 @@ def get_residues(pid, conn=None):
     return df
 
 
-def get_scores(pid, config_id=1, conn=None):
-    """Tag-site scores per residue with each criterion decoded to True/False/None."""
+def config_hash(config):
+    """Short, stable id of a scoring config (sha1 of its sorted JSON, 12 hex digits)."""
+    return hashlib.sha1(json.dumps(config, sort_keys=True).encode()).hexdigest()[:12]
+
+
+def get_scores(pid, conn=None, config=None, with_reagents=True):
+    """Tag-site scores per residue, computed now from the database by the app's own scorer.
+
+    Scores are not stored: a stored copy went stale on every scores.config.json change.
+    This exports the protein as an ordinary run folder (proteome_export, into a temporary
+    directory) and runs utils.scoring.score_tag_sites on it, which is what the app does when
+    it loads precomputed results. The result is deterministic: the same database, config
+    and environment give an identical frame, across processes and hash seeds.
+
+    config: a scoring config (default: the current scores.config.json).
+    with_reagents: score with the protein's designed guides and splice distances, as the
+    app does. False leaves near_guide / not_near_splice missing and is faster.
+
+    Returns the scorer's frame with a `pos` column (1-based): one column per criterion
+    (True/False, a graded value, or None when its data is missing), then score, masked and
+    guide_distance. df.attrs records config_hash and db, so a result says what made it.
+    """
+    import contextlib
+    import io
+    import tempfile
+
+    import proteome_export
+    from config import RESULTS_TYPE_DICT
+    from utils.results import load_data_from_json, load_reagents_df, load_run_metadata
+    from utils.scoring import load_scoring_config, score_tag_sites
+
+    config = config if config is not None else load_scoring_config()
     own = conn is None
     conn = conn or open_db()
     try:
-        crit = conn.execute("SELECT criteria, max_score FROM score_configs WHERE config_id = ?",
-                            (config_id,)).fetchone()
-        df = pd.read_sql_query("SELECT pos, score, masked, bits, missing FROM site_scores "
-                               "WHERE pid = ? AND config_id = ? ORDER BY pos",
-                               conn, params=(pid, config_id))
+        db = conn.execute("PRAGMA database_list").fetchone()[2]
+        with tempfile.TemporaryDirectory(prefix="tagsites_scores_") as tmp, \
+                contextlib.redirect_stdout(io.StringIO()):
+            run_json_path = proteome_export.prepare_run(pid, tmp, conn=conn)
+            proteome_export.export_analysis(pid, tmp, conn=conn, render_alignment=False)
+            if with_reagents:
+                proteome_export.export_reagents(pid, tmp, conn=conn, with_arms=False)
+            with open(run_json_path) as f:
+                run_json = json.load(f)
+            aa_df, range_df, _alns, _isos = load_data_from_json(run_json, RESULTS_TYPE_DICT)
+            meta = load_run_metadata(run_json)
+            reagents_df = load_reagents_df(run_json) if with_reagents else None
+            df = score_tag_sites(aa_df, range_df, meta.get("query_seq", ""), reagents_df,
+                                 config)
     finally:
         if own:
             conn.close()
-    if crit is None:
-        return df
-    for i, key in enumerate(json.loads(crit[0])):
-        df[key] = [None if (m >> i) & 1 else bool((b >> i) & 1)
-                   for b, m in zip(df["bits"], df["missing"])]
-    df["score"] = df["score"] / SCALE["score"]
-    df["masked"] = df["masked"].astype(bool)
-    return df.drop(columns=["bits", "missing"])
+    df = df.reset_index()
+    df.attrs.update(config_hash=config_hash(config), db=db)
+    return df
 
 
 def get_sites(pid, conn=None):

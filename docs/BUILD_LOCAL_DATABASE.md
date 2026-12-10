@@ -1,6 +1,6 @@
 # Building a local proteome database
 
-Use this to build `proteome.sqlite3` for one organism: precomputed analyses, tag-site scores and
+Use this to build `proteome.sqlite3` for one organism: precomputed analyses and
 CRISPR reagent designs for every protein, in one file the apps read (see
 [LOCAL_DATABASE.md](LOCAL_DATABASE.md) for using it). The steps are the same for any organism
 with a UniProt reference proteome, an Ensembl (or compatible) genome and GFF3, and an AlphaFold
@@ -213,18 +213,20 @@ start without a fresh estimate (under a week old), `--yes`, and enough free spac
 python scripts/build_proteome_db.py --estimate
 python scripts/build_proteome_db.py --estimate --reagent-sample 100   # also times reagent design
 python scripts/build_proteome_db.py --stage ingest --yes
-python scripts/build_proteome_db.py --stage scores --yes
+python scripts/build_proteome_db.py --stage scores --update --yes   # --update: keep ingest's tables
 python scripts/build_proteome_db.py --stage reagents --yes
 ```
 
 `--stage all` and `--stage core` both run `ingest` then `scores`; `reagents` is always run
-explicitly because it is the long stage. `--stage wormtagdb` refreshes only the curated strain
+explicitly because it is the long stage. Run a single `ingest` or `scores` stage against an
+existing file with `--update`: without it the build starts from an empty file and replaces the
+database, losing every other stage's tables. `--stage wormtagdb` refreshes only the curated strain
 table (see step 7).
 
 | Stage | Tables | Notes |
 |---|---|---|
 | `ingest` | `proteins`, `features`, `residues`, `conservation_summary`, `isoforms`, `run_status`, `meta` | A task's file is ingested only if its last status is `ok`. |
-| `scores` | `score_configs`, `site_scores`, `tag_sites`, curated sites | Uses the app's own scorer, so values match the app. |
+| `scores` | `curated_sites`, `wormtagdb` | Tag-site scores are not stored. `proteome_db.get_scores(pid)` computes them on demand with the app's own scorer (deterministic; `df.attrs` records the config hash), so they never go stale. The stage keeps its name. |
 | `reagents` | `regions`, `insertion_sites`, `guides`, `site_guides`, `edits`, `genotyping_primers` | Runs the gene model, RS3 scoring and off-target screens in chunks. The ~1 kb arms are never stored. |
 
 The reagents stage needs a config with `backends.genewise: "bulk"` and the local gene-model

@@ -90,6 +90,17 @@ derived value with a short shelf life and no reader in the app.
   bits are what the offline analyses actually need, and the region rules can be re-applied to them
   after the fact — that is exactly how the dip-bridging measurements were run.
 
+> **Reversed 2026-12-09: `site_scores` and `score_configs` are dropped too.** The argument
+> against storing suggestions above applies to the scores as well, and nothing in the app read
+> them. The stored rows had been built with config `cdde7249a494`, while `scores.config.json` is
+> now `cc9ef2d0c927`. They differed from the app's scores on 94.5% of residues (81 random
+> proteins), and the DeepTMHMM2 topology swap staled their masks further. Offline analyses now call
+> `proteome_db.get_scores(pid)`. It exports the protein to a temp dir and runs the app's scorer,
+> so it equals the app on load and is deterministic: identical frames across processes and hash
+> seeds on 80 proteins, with `df.attrs` recording the config hash. `--update` drops the tables and
+> VACUUMs (6.00 → 5.12 GB). The `scores` stage keeps its CLI name for `curated_sites` and
+> `wormtagdb`.
+
 **Decided 2026-11-08: drop the table outright**, not just its suggested rows. The other half of
 it, `source = 'curated'`, is a thinner copy of `curated_sites` — the same published WormTagDB
 insertion sites, but only the ones that matched a protein and without the allele, `verified` flag,
@@ -404,10 +415,73 @@ leaves a table the code no longer writes, so the 85,564 stale rows were dropped 
 Deferred to the overnight pass: step 1, the alias index rebuilt with the AFDB models visible, a
 second `ingest`, and then the Pufferfish copy.
 
+## What was run, 2026-11-09 (yeast)
+
+Same sequence, no step 1. Secondary structure: 6,055 files in 12 s, 687 folders with no model,
+0 errors. Modifications: 6,067 proteins, 0 failures, 66 s. Aliases: 6,067 accessions over 6,000
+sequences, 50 shared. Ingest 14 s and scores 50 s over 6,742 proteins, both with 0 parse
+warnings, curated sites 366/366 verified. 20,480 stale `tag_sites` rows dropped by hand, as for
+worm.
+
+Against the old file: `secondary_structure` features 0 → 187,637, modification features
+2,333 → 2,526, `sequence_aliases` 6,067 (new), `curated_sites` 366 unchanged, `site_scores`
+3,035,567 rows, and guides / site_guides identical. Installed at its configured path on
+Pufferfish with the previous file kept as `proteome.pre_rebuild.sqlite3`; `lookup HIS3` reports
+18 secondary-structure segments where the old build had none.
+
+**Correction to the audit above: yeast does have local AFDB coverage.** The alias build read
+over 5,000 models from `/Users/mattrich/tagsites_local/sacCer3/`, so "the yeast alias stage will
+insert nothing" was wrong — only the worm reference directory is missing its `afdb_pdbs`, and the
+worm tarball is the one that lives on Pufferfish.
+
+**Correction to step 1's scale.** `proteome_run` resolves the 3,057 `has_structure = 0`
+accessions to 1,060 that exist in the proteome index; the rest are isoform or WormBase-only rows
+with no run folder. At the measured 3.4 s each that is about an hour, not 2.9 h.
+
 The flash drive was rebuilt anyway rather than waiting: `proteome_v1.zip` 4.9 GB / 497,591 files
 (excluding both backup databases), a new sha256 verified after the write, `reference/`'s
 `local_store.sqlite3` replaced with the alias-bearing one, and `setup.sh`'s `DB_BYTES` updated to
 5,991,444,480. It will need rebuilding again after the overnight pass.
+
+## What was run, 2026-11-09 (worm, overnight pass)
+
+Step 1 finished at 1,058/1,060 — the two failures are AFDB misses, not errors. Of the 3,057
+`has_structure = 0` rows, 1,060 have a run folder; the structure task also writes `.ss.txt`, so
+the secondary-structure pre-pass did not have to be repeated for the new models.
+
+The alias rebuild needed one fix the plan did not anticipate: `afdb_model_path` resolves under
+`reference_data.out_dir`, which for worm is `/Users/mattrich/tagsites_local/worm/reference`, and
+that directory had no `afdb_pdbs` at all. Symlinking it to the tarball on Pufferfish
+(`data/reference/afdb_pdbs`, 19,701 models) was enough; the rebuild then indexed 26,828
+accessions over 26,707 sequences, 120 under more than one accession (21 before, when no model was
+read). Reading 19,701 gzipped models over the network volume dominates the run time.
+
+Then `ingest` (104 s) and `scores` (467 s), both `--update` at 8 workers on the local build copy:
+
+| measure | first pass | overnight pass |
+|---|---|---|
+| `has_structure = 1` | 25,571 | 25,760 |
+| `structure_source = 'afdb:ACC'` | 0 | 194 |
+| `sequence_aliases` rows in the database | 26,629 | 26,734 |
+| `sequence_aliases.has_model` in `local_store` | 0 | 19,701 |
+| `secondary_structure` features | 639,727 | 646,802 |
+| `site_scores` rows | 13,769,139 | 13,769,158 |
+
+`scores` had to be re-run, not just `ingest`: a protein that gained a model scores differently.
+Curated 56/57 and wormtagdb 3,760 are unchanged. `PRAGMA integrity_check` is `ok`, `tag_sites` is
+absent, and the reagent tables are untouched (`guides` 4,078,613). The alias recovery landed close
+to the 103 the audit projected for alias-only models, and higher overall because step 1 also
+fetched models for accessions that simply had none locally.
+
+Installed locally, then copied to Pufferfish through a temporary name with the 2026-11-03 file
+kept as `proteome.pre_rebuild.sqlite3` (5,993,791,488 bytes on both).
+
+Flash drive rebuilt against this file: `proteome_v1.zip` 4.48 GB over 499,874 files (497,591
+before — step 1's models and their `.ss.txt`), CRC-tested whole with `unzip -t` before the write
+and its sha256 verified `OK` after it, `reference/local_store.sqlite3` replaced with the
+model-bearing index, and `setup.sh`'s `DB_BYTES` set to 5,993,791,488. The archive is 770 MB
+smaller than the morning's despite holding more files; the database dominates it and the
+rewritten tables compress better.
 
 ## Verification after the rebuild
 

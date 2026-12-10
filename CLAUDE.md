@@ -130,10 +130,11 @@ scripts/                # core analysis executables
   proteome_run.py             # batch driver: runs the analysis tasks for every protein of
                               # the proteome (one folder per protein, _status.jsonl)
   build_proteome_db.py        # consolidates a proteome_run into ONE SQLite file (proteins,
-                              # features, per-residue tracks, tag-site scores, reagents).
+                              # features, per-residue tracks, reagents; NOT tag-site scores).
                               # Run --estimate first: it samples, measures and projects
                               # the size and run time; a full build needs --yes
   proteome_db.py              # read-only lookup over that file: find_protein(), get_*(),
+                              # get_scores() (computed on demand, see below),
                               # query(), regenerate_arms(), match_sequence() (exact sequence ->
                               # protein via an in-memory CRC64 index); CLI `lookup <name>` /
                               # `sql` / `export <name> <dir>`
@@ -208,9 +209,19 @@ regeneration from the local genome). The Progress tab shows those as two tasks, 
 Reagents (`Analyses_db` / `Reagents_db` in `{rn}.status.json`), with Run disabled; Results and
 Reagents refresh from the usual status poll as each finishes. Exported files reflect the
 database, so a track the batch never ingested (e.g. modifications whose task was not `ok`) is
-absent. Site scores are recomputed by the app with the reagent rows, so they can differ
-slightly from the stored `site_scores` (stored without reagents: `near_guide` / `not_near_splice`
-missing). The deployed app has no database file, so the card never appears there.
+absent. The deployed app has no database file, so the card never appears there.
+
+**Tag-site scores are never stored in the database** (dropped 2026-12-09, with
+`score_configs`). A stored copy went stale on every `scores.config.json` change: the rows then
+in the file were built with config `cdde7249a494` and differed from the app's scores on 94.5% of
+residues in a random sample of 81 proteins. `proteome_db.get_scores(pid)` computes them on
+demand. It exports the protein to a temp dir (`proteome_export`) and runs `score_tag_sites`, so
+the result equals what the app computes on load. It is deterministic: the same database,
+config and environment give identical frames across processes and `PYTHONHASHSEED` (checked on 80
+proteins). `df.attrs` carries `config_hash` and `db`. It takes ~0.1 s per protein without
+reagents and 1-5 s with them (the default, as in the app). `--update` drops the retired tables
+and VACUUMs. The `scores` stage keeps its CLI name and now only loads `curated_sites` and
+`wormtagdb`.
 
 **Batch review app** (`app_batch.py`, local only): Setup resolves a pasted/uploaded protein list
 against the proteome database (a gene with several products gets a dropdown; default: id equal to
@@ -303,8 +314,7 @@ ortholog counts as lacking a residue only inside its own aligned span, so fragme
 inflate it) and the loader emits `query_insertion` range rows. `low_conservation`'s `insertion`
 knobs (`min_absent` 10, `min_absent_fraction` 0.75 in `scores.config.json`) then give such a
 residue the full point, so a residue absent from 2 hits earns nothing while HIS3 (79 spanning
-orthologs lack residues 28-51) does. No `.aln`, no credit. Stored database `tag_sites` need the
-`scores` stage re-run to match.
+orthologs lack residues 28-51) does. No `.aln`, no credit.
 
 **Suggested sites are regions, not points**: the top of a protein's score is a plateau, not a
 peak — most top-scoring residues sit where the conservation ramp is clipped, so the score
@@ -328,8 +338,6 @@ onto one that is honestly worse. Ranking regions by summed score was measured an
 membership tied at the best score the total is identically width × best, so it is a strict no-op
 (0.0% of proteins), and counting dips into it only trades a narrow best region for a broad
 mediocre one. A `-1` point floor instead of bridging was also rejected (median regions 3 → 20).
-Both knobs feed the database's `scores` stage, so changing one means stored `tag_sites` no longer
-match what the app computes until that stage is re-run.
 `pick_suggested_sites` offers one site per region, widest first, up to `max_sites` — the count
 is data-driven and is **never** padded with lower-scoring residues to reach a fixed number
 (58% of yeast / 46% of worm proteins have fewer than three regions, so the old fixed 3 was

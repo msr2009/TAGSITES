@@ -127,8 +127,9 @@ disabled. Results and Reagents fill in as each finishes.
 Things to know:
 - A track the batch never ingested (for example modifications whose task did not finish `ok`)
   is absent.
-- Site scores are recomputed by the app with the reagent rows, so they can differ slightly from
-  the stored `site_scores`.
+- Tag-site scores are not stored in the database. The app computes them on load, and
+  `proteome_db.get_scores(pid)` gives the same frame outside the app (deterministic for a given
+  database and `scores.config.json`).
 - No card means `app_match` is off, the file is missing, or the sequence differs from the
   analysed one (check by pasting the exact database sequence).
 
