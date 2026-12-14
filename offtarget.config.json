@@ -99,6 +99,10 @@
 			"6239": {
 				"db":    "c_elegans_WBcel235",
 				"fasta": "data/reference/Caenorhabditis_elegans.WBcel235.dna_sm.toplevel.fa.gz"
+			},
+			"559292": {
+				"db":    "s_cerevisiae_R64",
+				"fasta": "data/reference/sacCer3/Saccharomyces_cerevisiae.R64-1-1.dna_sm.toplevel.fa.gz"
 			}
 		},
 		"threads":          8,
