@@ -122,13 +122,38 @@ def _clean(row):
             for k, v in row.items()}
 
 
+def _is_wild(term):
+    """True when a term carries a glob wildcard (* or ?)."""
+    return "*" in term or "?" in term
+
+
+def expand_wildcards(entries, conn):
+    """Replace each wildcard entry (acdh*) with one entry per matching gene name."""
+    out = []
+    for e in entries:
+        # sequence entries and plain terms pass through unchanged
+        if e.get("sequence") or not _is_wild(e["input"]):
+            out.append(e)
+            continue
+        rows = conn.execute(
+            "SELECT DISTINCT gene_name FROM proteins WHERE gene_name IS NOT NULL "
+            "AND lower(gene_name) GLOB lower(?) ORDER BY gene_name", (e["input"],)).fetchall()
+        # no match keeps the pattern, which then resolves to a 'missing' entry
+        genes = [r[0] for r in rows] or [e["input"]]
+        out.extend({**e, "input": g} for g in genes)
+    return out
+
+
 def resolve(entries, conn=None):
-    """Batch protein entries: every matching product as a choice, the preferred one selected."""
+    """Batch protein entries: every matching product as a choice, the preferred one selected.
+
+    Wildcard terms (acdh*, unc-?) expand to one entry per matching gene name first.
+    """
     own = conn is None
     conn = conn or P.open_db()
     try:
         out = []
-        for e in entries:
+        for e in expand_wildcards(entries, conn):
             if e.get("sequence"):
                 hits = P.match_sequence(e["sequence"], conn=conn)
                 pids = hits["pid"].tolist() if hits is not None and len(hits) else []

@@ -13,7 +13,7 @@ from modules.ui_helpers import COMPACT_FILE_CSS, compact_file_input
 _LIST_PLACEHOLDER = ("One protein per line: gene name, UniProt accession or isoform id,\n"
                      "WBGene id or WormBase sequence / transcript name. An insert name may\n"
                      "follow, e.g.\n"
-                     "trxr-1\tFLAG\nunc-54\nQ17745-2\n\n"
+                     "trxr-1\tFLAG\nunc-54\nQ17745-2\nacdh*\n\n"
                      "FASTA records are matched by exact sequence.")
 
 _HINT = "font-size:0.8rem; font-weight:400; color:#6c757d; margin-left:0.75rem;"
