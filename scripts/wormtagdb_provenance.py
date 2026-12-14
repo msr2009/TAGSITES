@@ -38,9 +38,10 @@ TASK_COLUMNS = [
 
 
 def load_wormtagdb(xlsx_path):
-    """Read the wormtagdb internal-tags sheet into a DataFrame."""
-    df = pd.read_excel(xlsx_path, na_values=[], keep_default_na=False)
-    return df
+    """Read the wormtagdb internal-tags sheet (.xlsx or .csv) into a DataFrame."""
+    if str(xlsx_path).endswith(".csv"):
+        return pd.read_csv(xlsx_path, keep_default_na=False)
+    return pd.read_excel(xlsx_path, na_values=[], keep_default_na=False)
 
 
 def parse_publication_ids(accession_str):
