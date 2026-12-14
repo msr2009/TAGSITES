@@ -68,6 +68,7 @@ EXCLUDES=(
   -x 'uniprot_species.flat.txt'
   -x 'yeast_tag_rescue_analysis/'  # 15 MB yeast tagging comparison, analysis only
   -x 'WORMPRO/'                    # local exploration tables
+  -x 'analysis_scratch/'           # local analysis notes and tables
 
   # NOTE: ucsc.local.json is gitignored but MUST ship — shinyapps.io has no
   # secrets mechanism, so the UCSC BLAT API key travels inside this private
@@ -77,9 +78,9 @@ EXCLUDES=(
   # ── Dev-only ────────────────────────────────────────────────────────────
   -x 'tests/'
   -x 'CLAUDE.md'
-  -x 'environment.yml'             # requirements.txt is the deploy manifest
+  # environment.yml, docs/ and the run_tag_sites*.py CLI entry points ship so the in-app
+  # "Download App" zip is runnable (requirements.txt stays the deploy manifest)
   -x '.claude/'
-  -x 'docs/'
   -x 'deploy.sh'
   -x 'deploy-blank.sh'
   -x 'PLAN.md'
@@ -116,8 +117,6 @@ EXCLUDES=(
   -x 'scripts/local_AF2_prediction.py'
   -x 'scripts/design_guides_across_region.py'
   -x 'scripts/get_species_taxonomy.py'
-  -x 'scripts/run_tag_sites.py'
-  -x 'scripts/run_tag_sites_from_json.py'
   -x 'scripts/dpy-5.guides'
   -x 'scripts/tmp*'
   -x 'scripts/distributions/'

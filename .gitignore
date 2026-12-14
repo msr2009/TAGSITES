@@ -49,6 +49,7 @@ biolib.local.json
 # TAGSITES_BATCH_CONFIG) — machine-specific batch-mode settings that must
 # never silently become the committed backend defaults the Shiny app reads.
 batch.config.local.json
+batch.config.yeast*.json
 
 # External tool clone with its own git repo — not tracked here
 webservice-clients/
@@ -73,6 +74,7 @@ scripts/uniprot_species/speclist_testing.ipynb
 # Local model usage tracking
 MODELS.md
 batch.config.3090.json
+batch.config.3090.json.bak
 
 # Yeast tag-rescue comparison analysis (external reference, not app code)
 yeast_tag_rescue_analysis/
@@ -86,6 +88,10 @@ deploy.sh
 # shelved design notes
 LINES-TO-HEATMAPS.md
 
+# local analysis notes and tables
+analysis_scratch/
+batch.config.worm_local.json
+
 # Recipient-specific setup note (not shipped)
 docs/LOCAL_DATABASE_JORGENSEN.md
 docs/drive/
@@ -93,3 +99,4 @@ docs/drive/
 # Local-only plan: DeepTMHMM2 proteome recompute
 docs/DEEPTMHMM2_RECOMPUTE_PLAN.md
 docs/DEEPTMHMM2_GPU_RUNBOOK.md
+batch.config.worm_linux.json
