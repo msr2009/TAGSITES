@@ -62,6 +62,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 sys.path.insert(0, str(_REPO_ROOT))
 
 from paired_features import split_paired_rows  # noqa: E402
+from topology_labels import model_from_meta, relabel_legacy  # noqa: E402
 
 # value x scale, rounded to int
 SCALE = {"conservation": 100000, "hydrophobicity": 10000, "plddt": 100, "rsasa": 10000,
@@ -446,8 +447,10 @@ def parse_protein(job):
                 attempt(task, lambda t=task, k=track, s=shift: out["features"].extend(
                     _range_features(path[t], k, s, job.get("sequence"))))
         if job.get("topology_file"):
+            # cache files written before the label split say "DeepTMHMM" for either model
             attempt("topology", lambda: out["features"].extend(
-                _range_features(job["topology_file"], "topology")))
+                (t, relabel_legacy(s, job.get("topology_model")), *rest)
+                for t, s, *rest in _range_features(job["topology_file"], "topology")))
         if ok["plddt"]:
             def structure():
                 for r in _rows(path["plddt"]):
@@ -784,6 +787,9 @@ def write_meta(conn, cfg, stages):
 def make_jobs(proteins, status, cfg, stages, topo_dir):
     """One job dict per protein for the worker pool."""
     jobs = []
+    # which DeepTMHMM wrote the cache, from its _meta.json runs list
+    meta_path = topo_dir / "_meta.json"
+    topo_model = model_from_meta(json.load(open(meta_path))) if meta_path.exists() else None
     for p in proteins:
         topo = None
         for name in p["wb_names"]:
@@ -794,7 +800,7 @@ def make_jobs(proteins, status, cfg, stages, topo_dir):
         jobs.append({"pid": p["pid"], "id": p["id"], "sequence": p["sequence"],
                      "folder": str(cfg["run_dir"] / p["id"]), "run_dir": str(cfg["run_dir"]),
                      "tasks": status.get(p["id"], {}).get("tasks", {}), "stages": stages,
-                     "topology_file": topo})
+                     "topology_file": topo, "topology_model": topo_model})
     return jobs
 
 

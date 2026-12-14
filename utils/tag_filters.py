@@ -11,7 +11,8 @@ and range annotations, with no notion of scoring criteria, so it can also drive 
 Reagents-tab isoform-specificity annotation and the CLI without pulling in the scoring
 engine. Isoform record shape is the one produced by scripts/derive_isoforms.py and surfaced
 by utils.results._build_isoform_pane: "present"/"skipped" spans in query coordinates, plus
-"accession"/"name". Topology sources are config.TOPOLOGY_SOURCES ("Phobius", "DeepTMHMM").
+"accession"/"name". Topology sources are config.TOPOLOGY_SOURCES ("Phobius", "DeepTMHMM",
+"DeepTMHMM2").
 Phobius descriptions are assumed already normalized to short labels by
 utils.results._translate_phobius_desc ("Cytoplasmic", "Extracellular", "Transmembrane",
 "Signal peptide") — callers outside the Results-tab load path must translate first.

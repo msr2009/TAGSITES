@@ -11,8 +11,9 @@ by scripts/deeptmhmm2_gpu.sh) already wrote {seq_name}_topology.txt into the v2
 cache (deeptmhmm.v2_cache_dir, else {out_dir}/topology_cache_v2); it is copied
 through. Slow path (cache miss): predicted on demand on the configured device
 and written to both outputfile and the cache. Rows are (source, start, stop,
-description) with source "DeepTMHMM", the same shape topology_remote.py and
-topology_deeptmhmm.py write. {outputfile}.meta.json carries the protein type
+description) with source "DeepTMHMM2" (scripts/topology_labels.py; cache files written
+before the label split say "DeepTMHMM" and are relabelled on copy), the same shape
+topology_remote.py and topology_deeptmhmm.py write. {outputfile}.meta.json carries the protein type
 and membrane types, as topology_remote.py's does.
 """
 
@@ -27,6 +28,7 @@ from deeptmhmm_runner import deeptmhmm2_config, predict_topology_v2
 from progress import report as _report, resolve_reporter
 from reference_data import _load_config as _load_reference_data_config
 from site_selection_util import read_fasta
+from topology_labels import relabel_legacy, source_for_model
 
 
 def _cache_paths(seq_name):
@@ -63,7 +65,8 @@ def main(fasta_in, email, workingdir, clients_folder, outputfile, report=None,
     topo_path, type_path = _cache_paths(seq_name)
 
     if topo_path.exists():
-        rows = _parse_cached_file(topo_path)
+        # older v2 cache files carry the pre-split "DeepTMHMM" label
+        rows = [(relabel_legacy(r[0], "v2"), *r[1:]) for r in _parse_cached_file(topo_path)]
         meta = json.loads(type_path.read_text()) if type_path.exists() else {}
         source_note = "cached bulk scan"
     else:
@@ -75,7 +78,8 @@ def main(fasta_in, email, workingdir, clients_folder, outputfile, report=None,
         if not regions:
             raise RuntimeError(f"DeepTMHMM2 returned no prediction for {seq_name}; "
                                "not writing an empty result.")
-        rows = [("DeepTMHMM", str(start), str(stop), region) for region, start, stop in regions]
+        rows = [(source_for_model("v2"), str(start), str(stop), region)
+                for region, start, stop in regions]
         meta = types.get(seq_name, {})
         # type before topology: the topology file marks the cache entry complete
         _write_atomic(type_path, json.dumps(meta))

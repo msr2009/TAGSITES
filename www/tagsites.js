@@ -521,7 +521,9 @@
 
   // drawn bottom-up: the last entry is the top row. Structure-state rows (disorder, then
   // secondary structure on top) sit together above the annotation rows
-  var FEAT_ROWS = ["Phobius", "DeepTMHMM", "Pfam", "modification", "hydrophobic_patch",
+  // DeepTMHMM (1.0) and DeepTMHMM2 share one slot: a run carries one of them
+  var FEAT_ROWS = ["Phobius", "DeepTMHMM", "DeepTMHMM2", "Pfam", "modification",
+                   "hydrophobic_patch",
                    "UniProt", "UniProt_site", "UniProt_disorder", "secondary_structure"];
   var FEAT_ROW_LABELS = {secondary_structure: "Sec. struct.", hydrophobic_patch: "Hydro. patch",
                          UniProt: "UniProt", UniProt_site: "UniProt site",

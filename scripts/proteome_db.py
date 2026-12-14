@@ -33,6 +33,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 sys.path.insert(0, str(_REPO_ROOT))
 
 from build_proteome_db import SCALE  # noqa: E402
+from topology_labels import model_from_meta, relabel_legacy  # noqa: E402
 
 # the reagent parameters run_reagents / the batch stage designed with
 ARM_LENGTH, PAM, SEED_LEN = 1000, "NGG", 15
@@ -202,15 +203,38 @@ def aliases(pid, conn=None):
             conn.close()
 
 
+def _topology_model(conn):
+    """'v2' when the database's topology came from the DeepTMHMM2 cache, else None."""
+    row = conn.execute("SELECT value FROM meta WHERE key = 'topology_cache'").fetchone()
+    try:
+        return model_from_meta(json.loads(row[0])) if row else None
+    except ValueError:
+        # the stored copy is cut at 2000 characters; its first run still names the model
+        return "v2" if row and '"model": "v2"' in row[0] else None
+
+
 def get_features(pid, tracks=None, conn=None):
     """Range features (domain / modification / topology / uniprot / hydrophobic_patch /
-    secondary_structure)."""
+    secondary_structure). Topology rows stored before the DeepTMHMM / DeepTMHMM2 label split
+    get their exact tool label (scripts/topology_labels.py)."""
     sql = "SELECT track, source, start, stop, description FROM features WHERE pid = ?"
     params = [pid]
     if tracks:
         sql += " AND track IN ({})".format(",".join("?" * len(tracks)))
         params += list(tracks)
-    return query(sql + " ORDER BY start", params, conn)
+    own = conn is None
+    conn = conn or open_db()
+    try:
+        df = query(sql + " ORDER BY start", params, conn)
+        model = _topology_model(conn)
+    finally:
+        if own:
+            conn.close()
+    is_topo = df["track"] == "topology"
+    if model and is_topo.any():
+        df.loc[is_topo, "source"] = df.loc[is_topo, "source"].map(
+            lambda s: relabel_legacy(s, model))
+    return df
 
 
 def get_residues(pid, conn=None):

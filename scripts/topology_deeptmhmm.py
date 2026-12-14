@@ -26,6 +26,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 from deeptmhmm_runner import predict_topology
 from reference_data import _load_config as _load_reference_data_config
 from progress import report as _report, resolve_reporter
+from topology_labels import source_for_model
 
 
 def _cache_path(seq_name):
@@ -66,7 +67,7 @@ def main(fasta_in, email, workingdir, clients_folder, outputfile, report=None,
         _report(reporter, f"No cached DeepTMHMM prediction for {seq_name} — predicting on demand.",
                 stage="topology_deeptmhmm")
         regions = predict_topology([(seq_name, str(seq))]).get(seq_name, [])
-        region_rows = [("DeepTMHMM", str(start), str(stop), region)
+        region_rows = [(source_for_model("v1"), str(start), str(stop), region)
                        for region, start, stop in regions]
         with open(cache_path, "w") as f:
             for row in region_rows:

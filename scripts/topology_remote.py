@@ -3,9 +3,10 @@ topology_remote.py
 
 Remote backend for the topology task: DeepTMHMM2 on BioLib (DTU/DeepTMHMM2), reached through
 pybiolib. Predicts signal peptides, mitochondrial / chloroplast transit peptides, TM helices and
-inside/outside regions. Rows are (source, start, stop, description) with source "DeepTMHMM" and
+inside/outside regions. Rows are (source, start, stop, description) with source "DeepTMHMM2"
+(the exact tool, scripts/topology_labels.py) and
 DeepTMHMM2's own region words (run with --simplify-io: inside/outside, signal, TMhelix,
-transit_peptide, ...), the same shape the local DeepTMHMM backend writes.
+transit_peptide, ...), the same shape the local backends write.
 
 BioLib quirk: DeepTMHMM2 returns its real files only when the output directory argument is
 "results"; any other name returns a bundled CLV3_ARATH example report. The returned ids are
@@ -28,6 +29,7 @@ from deeptmhmm_runner import parse_tmrs_gff3_v2
 from progress import report as _report, resolve_reporter, timed_poll_adapter
 from providers import _load_config
 from site_selection_util import read_fasta
+from topology_labels import source_for_model
 
 _QUERY_ID = "query"
 _OUTPUT_DIR = "results"  # the only output directory name BioLib's DeepTMHMM2 exports
@@ -144,7 +146,8 @@ def main(fasta_in, email, workingdir, clients_folder, outputfile, report=None,
 
     with open(outputfile, "w") as f_out:
         for region, start, stop in regions:
-            print("\t".join(("DeepTMHMM", str(start), str(stop), region)), file=f_out)
+            print("\t".join((source_for_model("v2"), str(start), str(stop), region)),
+                  file=f_out)
     meta.update({"app": cfg["app"], "sequence": seq_name})
     with open(f"{outputfile}.meta.json", "w") as f_meta:
         json.dump(meta, f_meta)

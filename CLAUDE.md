@@ -57,6 +57,9 @@ scripts/                # core analysis executables
   calculate_protein_scores.py # sliding-window property scoring
   site_selection_util.py      # shared library: FASTA/PDB I/O, BLAST API, sequence utils
   existing_AF_model.py        # search AFDB for existing predictions
+  topology_labels.py          # topology row source = the exact predictor ("DeepTMHMM" for 1.0,
+                              # "DeepTMHMM2" for BioLib / local v2); relabels pre-split rows
+                              # on read from the provenance (.meta.json, cache/db _meta.json)
   uniprot_api.py               # shared UniProt REST helpers (checksum lookup, entry fetch,
                               # resolve_accession: the one protein -> accession resolver)
   http_retry.py               # shared bounded-retry + wall-clock-deadline wrapper around

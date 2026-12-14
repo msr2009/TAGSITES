@@ -61,7 +61,8 @@ RESULTS_TYPE_DICT["CONTINUOUS"].append("phastcons")
 # stable colors for domain/annotation sources (not task-type-keyed, stays in config)
 DOMAIN_SOURCE_COLORS = {
     "Phobius":      "#9467bd",   # purple
-    "DeepTMHMM":    "#e377c2",   # pink — local topology backend, sits alongside Phobius
+    "DeepTMHMM":    "#e377c2",   # pink — DeepTMHMM 1.0 topology, sits alongside Phobius
+    "DeepTMHMM2":   "#e377c2",   # same pink — DeepTMHMM2 (BioLib or local GPU backend)
     "Pfam":         "#17becf",   # teal
     "modification": "#d62728",   # red
     "UniProt":      "#795548",   # brown — blocking features (lipidation, propeptide, ...)
@@ -80,8 +81,9 @@ SECONDARY_STRUCTURE_COLORS = {
 }
 
 # sources that describe protein topology (transmembrane/signal/orientation) — a run
-# may carry either or both; see utils/results.py and utils/tag_filters.py
-TOPOLOGY_SOURCES = ("Phobius", "DeepTMHMM")
+# may carry several; see utils/results.py and utils/tag_filters.py. Each label is the
+# exact predictor that wrote the rows (scripts/topology_labels.py)
+TOPOLOGY_SOURCES = ("Phobius", "DeepTMHMM", "DeepTMHMM2")
 
 # EBI health banner above the main tabs (scripts/ebi_health.py). Off by default: the
 # app never probes EBI on its own; the check stays available as

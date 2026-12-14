@@ -15,6 +15,7 @@ from config import ANALYSIS_COLORS, DOMAIN_SOURCE_COLORS, ISOFORM_CLASS_COLORS, 
 from config import PLOT_LINE_COLORS, SECONDARY_STRUCTURE_COLORS
 from scripts.task_registry import companion_path
 from scripts.paired_features import is_paired, split_paired_rows
+from scripts.topology_labels import model_from_meta, relabel_legacy
 from utils.insertions import insertion_rows
 
 
@@ -310,6 +311,8 @@ def load_data_from_json(json_in, type_dict):
         elif analysis in type_dict["RANGE"]:
             try:
                 tmp_dat = pd.read_csv(output_path, sep="\t", names=range_cols)
+                if analysis == "topology":
+                    tmp_dat = _relabel_topology(tmp_dat, output_path)
                 dat = pd.concat([dat, tmp_dat], ignore_index=True)
             except Exception as e:
                 print(f"Error loading range data for task '{task}': {e}")
@@ -341,6 +344,20 @@ def load_data_from_json(json_in, type_dict):
     dat = drop_large_mutagenesis(dat)
 
     return df, dat, alns, iso_result
+
+
+def _relabel_topology(rows, output_path):
+    """Give pre-split "DeepTMHMM" rows their exact tool label from the task's .meta.json."""
+    meta_path = f"{output_path}.meta.json"
+    if rows.empty or not os.path.exists(meta_path):
+        return rows
+    try:
+        with open(meta_path) as f:
+            model = model_from_meta(json.load(f))
+    except (OSError, ValueError):
+        return rows
+    rows["source"] = rows["source"].map(lambda s: relabel_legacy(s, model))
+    return rows
 
 
 def load_isoforms_from_json(json_in):
@@ -591,7 +608,7 @@ def plot_results(aa_df, range_df, title="Results Plot"):
     # "Transmembrane" (both Phobius) are visually distinguishable, not just
     # all-Phobius-is-purple.
     height = 2
-    y_positions = {"Phobius": 2, "DeepTMHMM": 4, "Pfam": 6, "modification": 8,
+    y_positions = {"Phobius": 2, "DeepTMHMM": 4, "DeepTMHMM2": 4, "Pfam": 6, "modification": 8,
                    "hydrophobic_patch": 10, "UniProt": 12, "UniProt_site": 14,
                    "UniProt_disorder": 16, "secondary_structure": 18,
                    "query_insertion": 20}
@@ -821,7 +838,7 @@ def residue_colors_for_domains(range_df, seq_len):
     """
     colors = ["#e8e8e8"] * seq_len
     # apply by source priority: modifications on top
-    priority = ["Pfam", "Phobius", "DeepTMHMM", "modification"]
+    priority = ["Pfam", "Phobius", "DeepTMHMM", "DeepTMHMM2", "modification"]
     for source in priority:
         subset = range_df[range_df["source"] == source]
         color = DOMAIN_SOURCE_COLORS.get(source, "#888888")
@@ -841,7 +858,8 @@ _ANNOTATION_PALETTE = [
 ]
 
 # Sources shown in the 2D feature panel
-_FEATURE_SOURCES = {"Pfam", "Phobius", "DeepTMHMM", "modification", "hydrophobic_patch",
+_FEATURE_SOURCES = {"Pfam", "Phobius", "DeepTMHMM", "DeepTMHMM2", "modification",
+                    "hydrophobic_patch",
                      "UniProt", "UniProt_site", "UniProt_disorder"}
 
 # Structure colorschemes built from annotations: __domains__ shows Pfam domains,
@@ -875,8 +893,8 @@ def drop_large_mutagenesis(range_df, max_span=MAX_MUTAGENESIS_SPAN):
     return range_df[~(is_mut & too_long)].reset_index(drop=True)
 
 # paint priority: last painted wins; modifications and UniProt features end up on top
-_FEATURE_PAINT_ORDER = ["Pfam", "Phobius", "DeepTMHMM", "UniProt_disorder", "modification",
-                        "UniProt_site", "UniProt"]
+_FEATURE_PAINT_ORDER = ["Pfam", "Phobius", "DeepTMHMM", "DeepTMHMM2", "UniProt_disorder",
+                        "modification", "UniProt_site", "UniProt"]
 
 
 def _annotation_color_map(range_df):
@@ -1125,7 +1143,7 @@ def build_plot_payload(aa_df, range_df, iso_result=None, title="Results", track_
     Returns a dict with lineTracks, rangeFeatures, isoformPane, and title, ready for
     JSON serialization. NaN values in aa_df are converted to None (→ null in JSON).
     """
-    y_positions = {"Phobius": 1, "DeepTMHMM": 3, "Pfam": 5, "modification": 7,
+    y_positions = {"Phobius": 1, "DeepTMHMM": 3, "DeepTMHMM2": 3, "Pfam": 5, "modification": 7,
                    "hydrophobic_patch": 9, "UniProt": 11, "UniProt_site": 13,
                    "UniProt_disorder": 15, "secondary_structure": 17,
                    "query_insertion": 19}

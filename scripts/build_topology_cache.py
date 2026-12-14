@@ -90,6 +90,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 from deeptmhmm_runner import (_deeptmhmm_config, _load_batch_config, deeptmhmm2_config,
                               predict_topology, predict_topology_v2)
 from reference_data import _load_config as _load_reference_data_config
+from topology_labels import source_for_model
 
 DEFAULT_BATCH_SIZE = 200
 DEFAULT_BATCH_RESIDUES = 60000
@@ -134,7 +135,7 @@ def _cache_dir(ref_cfg, model="v1", override=None):
     return d
 
 
-def _write_regions_file(path, regions):
+def _write_regions_file(path, regions, model="v1"):
     """Atomically write one sequence's topology regions as a headerless 4-col TSV;
     an empty file is the legal "predicted, zero regions" result (matches
     domains_bulk.py's convention for empty-but-resolved output).
@@ -142,7 +143,7 @@ def _write_regions_file(path, regions):
     tmp_path = Path(str(path) + ".tmp")
     with open(tmp_path, "w") as f:
         for region, start, stop in regions:
-            print(f"DeepTMHMM\t{start}\t{stop}\t{region}", file=f)
+            print(f"{source_for_model(model)}\t{start}\t{stop}\t{region}", file=f)
     os.replace(tmp_path, path)
 
 
@@ -380,7 +381,7 @@ def main(force=False, limit=None, batch_size=None, max_residues=None, max_length
                 # type first: the topology file is the "done" marker the resume check reads
                 if name in types:
                     _write_type_file(cache_dir / f"{name}_type.json", types[name])
-                _write_regions_file(cache_dir / f"{name}_topology.txt", regions)
+                _write_regions_file(cache_dir / f"{name}_topology.txt", regions, model)
                 if regions:
                     n_with_hits += 1
             _append_log(cache_dir / "_failed.tsv", "name\tlength\treason", failed)
