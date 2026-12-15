@@ -169,7 +169,7 @@ def _run_diamond_blastp_one(query_fasta, db_entry, evalue, workdir, threads=None
     """
     out_tsv = Path(workdir) / f"diamond_{db_entry['name']}.tsv"
     fields = ["qseqid", "sseqid", "stitle", "pident", "evalue", "qstart", "qend",
-              "sstart", "send", "full_sseq"]
+              "sstart", "send", "bitscore", "length", "full_sseq"]
     max_target_seqs = db_entry.get("max_target_seqs", 50)
     db_evalue = db_entry.get("evalue", evalue)
     sensitivity = db_entry.get("sensitivity", _DEFAULT_SENSITIVITY)
@@ -197,7 +197,7 @@ def _run_diamond_blastp_one(query_fasta, db_entry, evalue, workdir, threads=None
     with open(out_tsv) as f:
         for line in f:
             (qseqid, sseqid, stitle, pident, ev, qstart, qend,
-             sstart, send, full_sseq) = line.rstrip("\n").split("\t")
+             sstart, send, bitscore, align_len, full_sseq) = line.rstrip("\n").split("\t")
             hits_by_query[qseqid].append({
                 "hit_acc": _parse_sseqid(sseqid),
                 "hit_os": _parse_species(stitle),
@@ -207,6 +207,10 @@ def _run_diamond_blastp_one(query_fasta, db_entry, evalue, workdir, threads=None
                     "hsp_identity": pident,
                     "hsp_hit_to": send,
                     "hsp_hit_from": sstart,
+                    # named as EBI's BLAST JSON names them, so hit_to_dict()'s
+                    # bits_per_res works the same for either backend
+                    "hsp_bit_score": bitscore,
+                    "hsp_align_len": align_len,
                     "hsp_hseq": full_sseq,
                 }],
             })
@@ -242,7 +246,7 @@ def _run_diamond_blastp(query_fasta, db_entries, n, evalue, workdir, threads=Non
 def main(fasta_in, email, workingdir, name, output,
          n, evalue, db, length_percent,
          align_full_seqs, taxid, clients_folder, exclude_paralogs,
-         taxid_file=None, min_perfect_len=40,
+         taxid_file=None, min_perfect_len=40, min_bits_per_res=0.0,
          report=None, job_id_cb=None, resume_job_ids=None):
     """DIAMOND blastp -> filter hits -> MAFFT align -> JSD scoring.
 
@@ -304,7 +308,8 @@ def main(fasta_in, email, workingdir, name, output,
         _report(reporter, "No additional isoforms detected (single-isoform gene).", stage="isoforms")
 
     blast_hits = group_hits_by_species(raw_hits, query_species, len(seq),
-                                       evalue, length_percent, exclude_paralogs, n)
+                                       evalue, length_percent, exclude_paralogs, n,
+                                       min_bits_per_res=min_bits_per_res)
 
     ###########################
     # BUILD ALIGNMENT SET

@@ -21,29 +21,59 @@ from providers import resolve
 
 
 def hit_to_dict(j):
-    """Convert one JSON BLAST hit to a compact dict."""
+    """Convert one JSON BLAST hit to a compact dict.
+
+    bits_per_res is the HSP's bit score divided by its aligned length. Unlike
+    the e-value it carries no database-size term (E = K*m*n*2**-S) and no query-
+    length term, so one threshold means the same thing for a 60-residue protein
+    and a 2000-residue one, and the same thing in Swiss-Prot as in TrEMBL. It is
+    0.0 when the search backend reported no bit score.
+    """
+    hsp = j["hit_hsps"][0]
+    bitscore = float(hsp.get("hsp_bit_score") or 0.0)
+    align_len = int(hsp.get("hsp_align_len") or 0)
     return {
         "acc":     j["hit_acc"],
         "species": j["hit_os"],
-        "evalue":  float(j["hit_hsps"][0]["hsp_expect"]),
-        "identity": float(j["hit_hsps"][0]["hsp_identity"]),
-        "length":  int(j["hit_hsps"][0]["hsp_hit_to"]) - int(j["hit_hsps"][0]["hsp_hit_from"]),
-        "hitseq":  j["hit_hsps"][0]["hsp_hseq"].replace("-", ""),
+        "evalue":  float(hsp["hsp_expect"]),
+        "identity": float(hsp["hsp_identity"]),
+        "length":  int(hsp["hsp_hit_to"]) - int(hsp["hsp_hit_from"]),
+        "bitscore": bitscore,
+        "align_len": align_len,
+        "bits_per_res": (bitscore / align_len) if align_len else 0.0,
+        "hitseq":  hsp["hsp_hseq"].replace("-", ""),
     }
 
 
 def group_hits_by_species(raw_hits, query_species, seq_len, evalue, length_percent,
-                          exclude_paralogs, n):
+                          exclude_paralogs, n, min_bits_per_res=0.0):
     """Filter raw BLAST hits by evalue/length, then group by species (best hit per species
     when exclude_paralogs=True; all matching hits otherwise). Stops once n species are seen.
+
+    min_bits_per_res, when above 0, additionally requires each HSP to reach that
+    many bit-score bits per aligned residue. A bit score carries no database-size
+    term and dividing by the aligned length removes the query-length term, so one
+    value means the same stringency for a 60-residue protein as for a 2000-residue
+    one — unlike an e-value threshold, which a short query cannot reach at any
+    identity (its bit score is bounded near 2 bits/residue). Hits from a backend
+    that reports no bit score have bits_per_res 0.0 and are left to the e-value.
     """
     blast_hits = {query_species: []}
     for h in raw_hits:
         d_hit = hit_to_dict(h)
 
+        # e-value is filtered independently of length: a search submitted loose and
+        # filtered afterwards (the settings sweep, and any backend whose own e-value
+        # floor is looser than the task's) needs this cut to apply on its own.
+        if d_hit["evalue"] > evalue:
+            continue
+
+        # length-independent stringency; only applied when the backend gave a bit score
+        if (min_bits_per_res > 0 and d_hit["align_len"]
+                and d_hit["bits_per_res"] < min_bits_per_res):
+            continue
+
         if length_percent != 0:
-            if d_hit["evalue"] > evalue:
-                continue
             if (d_hit["length"] / float(seq_len) < length_percent
                     or d_hit["length"] / float(seq_len) > 1 / length_percent):
                 continue
@@ -108,7 +138,7 @@ def ensure_query_in_alignment_set(fasta_str_list, input_match, seq_name, seq):
 def main(fasta_in, email, workingdir, name, output,
          n, evalue, db, length_percent,
          align_full_seqs, taxid, clients_folder, exclude_paralogs,
-         taxid_file=None, min_perfect_len=40,
+         taxid_file=None, min_perfect_len=40, min_bits_per_res=0.0,
          report=None, job_id_cb=None, resume_job_ids=None):
     """Run ortholog conservation scoring via the configured backend (EBI BLAST
     + FAMSA by default: BLAST → filter hits → fetch full seqs →
@@ -129,6 +159,7 @@ def main(fasta_in, email, workingdir, name, output,
                          n, evalue, db, length_percent,
                          align_full_seqs, taxid, clients_folder, exclude_paralogs,
                          taxid_file=taxid_file, min_perfect_len=min_perfect_len,
+                         min_bits_per_res=min_bits_per_res,
                          report=report, job_id_cb=job_id_cb, resume_job_ids=resume_job_ids)
 
 
@@ -167,6 +198,9 @@ if __name__ == "__main__":
         help="(unused; retained for CLI compatibility)", default="./scripts/")
     parser.add_argument("--exclude-paralogs", action="store_true", dest="EXCLUDE_PARALOGS",
         help="return only best match per non-subject species", default=False)
+    parser.add_argument("--min_bits_per_res", action="store", type=float, dest="MIN_BITS_PER_RES",
+        help="minimum bit score per aligned residue (0 = off); length- and database-independent,"
+             " unlike --evalue", default=0.0)
     parser.add_argument("--min_perfect_len", action="store", type=int, dest="MIN_PERFECT_LEN",
         help="min consecutive perfect-match run to count a BLAST hit as an isoform (40)",
         default=40)
@@ -176,4 +210,5 @@ if __name__ == "__main__":
     main(args.FASTA_IN, args.EMAIL, args.WORKINGDIR, args.NAME, args.OUTPUT,
          args.MAX_HITS, args.EVALUE, args.DB, args.LENGTH, args.FULLSEQS,
          args.TAXID, args.CLIENTS_FOLDER, args.EXCLUDE_PARALOGS,
-         taxid_file=args.TAX_FILE, min_perfect_len=args.MIN_PERFECT_LEN)
+         taxid_file=args.TAX_FILE, min_perfect_len=args.MIN_PERFECT_LEN,
+         min_bits_per_res=args.MIN_BITS_PER_RES)

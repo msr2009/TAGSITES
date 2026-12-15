@@ -65,7 +65,8 @@
 				"max_hits":        { "default": "",          "tooltip": "Maximum number of BLAST hits to retrieve (default 100)" },
 				"db":              { "default": "uniprotkb", "choices": ["uniprotkb", "uniprotkb_swissprot", "uniprotkb_trembl"], "tooltip": "UniProt database to search: uniprotkb (all), swissprot (human-curated, smaller), trembl (computationally annotated, largest)" },
 				"length":          { "default": "",          "tooltip": "Minimum hit length as a fraction of your query length — filters out partial matches (0 = no filter)" },
-				"min_perfect_len": { "default": "40",        "tooltip": "BLAST-fallback isoform detection only: minimum consecutive perfect-match run required to count a hit as an isoform of the query" }
+				"min_perfect_len": { "default": "40",        "tooltip": "BLAST-fallback isoform detection only: minimum consecutive perfect-match run required to count a hit as an isoform of the query" },
+				"min_bits_per_res": { "default": "",         "choices": ["", "0.3", "0.4", "0.5", "0.6", "0.8", "1.0"], "tooltip": "Minimum bit score per aligned residue (blank = off), applied on top of the e-value. A bit score carries no database-size term and dividing by aligned length removes the query-length term, so one value means the same stringency for a 60-residue protein as a 2000-residue one — unlike an e-value, which a short query cannot reach at any identity. Measured reference points: a near-identical sequence (94% id) scores 1.9, C. elegans cat-1 against its mammalian VMAT orthologs (50% id) 0.89. Values above 1.0 discard genuine cross-phylum orthologs. To use this as the real threshold, loosen the e-value so it no longer binds." }
 			}
 		},
 

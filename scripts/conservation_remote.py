@@ -44,7 +44,7 @@ def _align_famsa(fasta_str_list, aln_path, reporter):
 def main(fasta_in, email, workingdir, name, output,
          n, evalue, db, length_percent,
          align_full_seqs, taxid, clients_folder, exclude_paralogs,
-         taxid_file=None, min_perfect_len=40,
+         taxid_file=None, min_perfect_len=40, min_bits_per_res=0.0,
          report=None, job_id_cb=None, resume_job_ids=None):
     """Run BLAST → filter hits → fetch full seqs → FAMSA (clustalo fallback) → JSD scoring.
 
@@ -143,7 +143,8 @@ def main(fasta_in, email, workingdir, name, output,
                 stage="isoforms")
 
     blast_hits = group_hits_by_species(blast_output["hits"], query_species, len(seq),
-                                       evalue, length_percent, exclude_paralogs, n)
+                                       evalue, length_percent, exclude_paralogs, n,
+                                       min_bits_per_res=min_bits_per_res)
 
     ###########################
     # GET FULL SEQS OF HITS
