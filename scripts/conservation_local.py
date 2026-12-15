@@ -259,6 +259,7 @@ def main(fasta_in, email, workingdir, name, output,
     choose between here the way there is for a per-hit EBI dbfetch.
     """
     from blast_orthologs import group_hits_by_species, format_seq_label, ensure_query_in_alignment_set
+    from blast_orthologs import write_conservation_meta
 
     reporter = resolve_reporter(report)
     seq_name, seq = read_fasta(fasta_in)
@@ -330,6 +331,11 @@ def main(fasta_in, email, workingdir, name, output,
         _report(reporter, "no exact match to input; using best hit as query", stage="dbfetch")
     fasta_str_list, input_match = ensure_query_in_alignment_set(
         fasta_str_list, input_match, seq_name, seq)
+
+    # record how deep this search went, so a track's depth is never anonymous
+    write_conservation_meta(out_prefix, "local",
+                            ",".join(e["name"] for e in _load_search_databases()),
+                            evalue, n, blast_hits, len(fasta_str_list), min_bits_per_res)
 
     ###########################
     # ALIGN WITH MAFFT (local)

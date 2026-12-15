@@ -251,6 +251,7 @@ def export_analysis(pid, out_dir, run_name=None, conn=None, render_alignment=Tru
             note("conservation", "{} positions, {} isoforms".format(
                 n_cons, len(iso["isoforms"]) if iso else 0), "blast")
             note("alignment", _copy_alignment(pid, prot, out, conn, render_alignment))
+            _write_conservation_meta(pid, out, conn)
         elif batch.get("blast") not in (None, "ok"):
             note("conservation", "no data in database", "blast")
         if "plddt" in have:
@@ -295,6 +296,56 @@ def export_analysis(pid, out_dir, run_name=None, conn=None, render_alignment=Tru
         if own:
             conn.close()
     return log
+
+
+def _write_conservation_meta(pid, out, conn):
+    """Record the depth behind an exported conservation track, as the backends now do.
+
+    The batch that built the database searched far fewer species than an
+    interactive run does, so a database track and a live track are not
+    interchangeable even though they share a name and a colour.
+
+    n_rows/n_species are counted from the copied alignment, not from
+    conservation_summary: that table records the RAW hit list (cat-1: 120 hits,
+    89 species), while the alignment the score was actually computed from is
+    capped by the run's max_hits (20 species for this database). Reporting the
+    raw counts here would overstate the depth, which is the very thing this
+    sidecar exists to pin down. The raw counts still go in, named as such.
+    """
+    row = conn.execute(
+        "SELECT n_hits, n_species, n_swissprot, n_trembl, best_evalue "
+        "FROM conservation_summary WHERE pid = ?", (pid,)).fetchone()
+    aln = companion_path(out, "blast", "alignment")
+    n_rows, n_species = _count_alignment(aln)
+    meta = {
+        "tool": "conservation",
+        "backend": "proteome_db",
+        "source": "proteome_db",
+        "db": Path(P.default_path()).name,
+        "n_rows": n_rows,
+        "n_species": n_species,
+    }
+    if row:
+        meta.update(raw_hits=row[0], raw_species=row[1], n_swissprot=row[2],
+                    n_trembl=row[3], best_evalue=row[4])
+    try:
+        _write(out + ".meta.json", json.dumps(meta))
+    except OSError:
+        pass  # provenance is not worth failing a finished export over
+
+
+def _count_alignment(aln_path):
+    """(rows, species) in an alignment FASTA, from format_seq_label headers; (None, None) if absent."""
+    if not os.path.exists(aln_path):
+        return None, None
+    rows, species = 0, set()
+    with open(aln_path) as f:
+        for line in f:
+            if line.startswith(">"):
+                rows += 1
+                label = line[1:].strip().split("_", 1)
+                species.add(label[1] if len(label) > 1 else label[0])
+    return rows, len(species)
 
 
 def _copy_alignment(pid, prot, out, conn, render=True):

@@ -12,6 +12,7 @@ always resolves to "remote", so the Shiny app's behavior here is unchanged.
 Matt Rich, 9/2024 / updated 2026 — EBI REST calls via ebi_rest.py; backend-split 2026
 """
 
+import json
 import re
 import sys
 from pathlib import Path
@@ -121,6 +122,36 @@ def format_seq_label(acc, species):
         binomial = parts[0] if parts else ""
     species_clean = re.sub(r"[^A-Za-z0-9]+", "_", binomial).strip("_")
     return f"{acc}_{species_clean}" if species_clean else acc
+
+
+def write_conservation_meta(out_prefix, backend, db, evalue, max_hits, blast_hits,
+                            n_rows, min_bits_per_res=0.0):
+    """Write {out_prefix}.meta.json recording how deep this conservation search went.
+
+    A conservation track's meaning depends on the ortholog set behind it, and
+    nothing used to record that: a proteome-database build searching 20 species
+    and an interactive run searching 100 produced tracks with the same name, the
+    same colour and no way to tell them apart. n_species/n_rows are properties of
+    the data rather than of the request, so they stay meaningful when the search
+    returned fewer hits than asked for.
+    """
+    species = [s for s, hits in blast_hits.items() if hits]
+    meta = {
+        "tool": "conservation",
+        "backend": backend,
+        "db": db,
+        "evalue": evalue,
+        "max_hits": max_hits,
+        "min_bits_per_res": min_bits_per_res,
+        "n_species": len(species),
+        "n_rows": n_rows,
+    }
+    try:
+        with open(f"{out_prefix}.meta.json", "w") as f:
+            json.dump(meta, f)
+    except OSError:
+        pass  # provenance is not worth failing a finished analysis over
+    return meta
 
 
 def ensure_query_in_alignment_set(fasta_str_list, input_match, seq_name, seq):

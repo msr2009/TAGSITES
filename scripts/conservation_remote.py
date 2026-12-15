@@ -66,6 +66,7 @@ def main(fasta_in, email, workingdir, name, output,
     # blast_orthologs.py imports providers.py, which imports this module on demand
     from blast_orthologs import (
         group_hits_by_species, format_seq_label, ensure_query_in_alignment_set,
+        write_conservation_meta,
     )
 
     taxid = resolve_taxids(taxid, taxid_file)
@@ -203,6 +204,10 @@ def main(fasta_in, email, workingdir, name, output,
         _report(reporter, "no exact match to input; using best BLAST hit as query", stage="dbfetch")
     fasta_str_list, input_match = ensure_query_in_alignment_set(
         fasta_str_list, input_match, seq_name, seq)
+
+    # record how deep this search went, so a track's depth is never anonymous
+    write_conservation_meta(out_prefix, "remote", db, evalue, n, blast_hits,
+                            len(fasta_str_list), min_bits_per_res)
 
     ###########################
     # ALIGN WITH FAMSA (in-process), EBI CLUSTAL OMEGA AS FALLBACK
