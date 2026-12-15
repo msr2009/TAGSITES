@@ -64,7 +64,7 @@ def export_db_protein(batch_path, protein):
     """Export one database protein (no arms); return the fields to store on its entry."""
     import proteome_db as P
     import proteome_export as X
-    out_dir = str(BS.protein_dir(batch_path, protein["key"])) + "/"
+    out_dir = str(BS.protein_dir(batch_path, protein)) + "/"
     rn = BS.safe_name(protein["key"])
     t0 = time.time()
     conn = P.open_db()
@@ -104,7 +104,7 @@ def run_ebi_protein(batch_path, protein, settings):
     import batch_run_tag_sites as BR
     from providers import _load_config as _load_batch_config
     seq, gene = _ebi_sequence(protein)
-    out_dir = str(BS.protein_dir(batch_path, protein["key"])) + "/"
+    out_dir = str(BS.protein_dir(batch_path, protein)) + "/"
     rn = BS.safe_name(protein["key"])
     os.makedirs(out_dir, exist_ok=True)
     fasta = "{}{}.fa".format(out_dir, rn)

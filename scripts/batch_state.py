@@ -60,9 +60,18 @@ def batch_file(name, root=None):
     return root / name / "{}.batch.json".format(name)
 
 
-def protein_dir(batch_path, key):
-    """Run folder of one protein of a batch."""
-    return Path(batch_path).parent / safe_name(key)
+def protein_dir(batch_path, protein):
+    """Run folder of one protein: {gene}_{product id}, or the product id alone without a gene.
+
+    Takes a protein entry; a bare key still works. A batch whose folders were written before
+    gene names joined them keeps the folders it has, so its stored run_json paths stay valid.
+    """
+    root = Path(batch_path).parent
+    if not isinstance(protein, dict):
+        return root / safe_name(protein)
+    new = root / safe_name(name_prefix(protein))
+    legacy = root / safe_name(protein["key"])
+    return legacy if legacy.exists() and not new.exists() else new
 
 
 def name_prefix(protein):

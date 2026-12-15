@@ -5,7 +5,8 @@ A saved batch as one portable ZIP, built from the single-protein app's bundles:
 
     BATCH_MANIFEST.json        {"tagsites_batch": 1, "name", "proteins": {key: member}}
     {name}.batch.json          settings, statuses, sites, guides
-    proteins/{key}.zip         one ordinary run bundle per protein (utils/bundle.py format)
+    proteins/{gene}_{id}.zip   one ordinary run bundle per protein (utils/bundle.py format),
+                               named as the reagent output names it (the id alone with no gene)
 
 Each protein ZIP is exactly what the single-protein app downloads and uploads, so any one of
 them can also be opened there. Database proteins leave out their reagents TSV: the batch keeps
@@ -73,7 +74,11 @@ def pack(batch, dest):
         for p in batch["proteins"]:
             if not p.get("run_json") or not os.path.exists(p["run_json"]):
                 continue
-            member = "proteins/{}.zip".format(BS.safe_name(p["key"]))
+            member = "proteins/{}.zip".format(BS.safe_name(BS.name_prefix(p)))
+            # two entries could share a name only through an odd input; the key breaks the tie
+            if member in members.values():
+                member = "proteins/{}_{}.zip".format(BS.safe_name(BS.name_prefix(p)),
+                                                     BS.safe_name(p["key"]))
             zf.writestr(member, protein_bundle(p))
             members[p["key"]] = member
         zf.writestr("{}.batch.json".format(batch["name"]), json.dumps(batch, indent=1,
@@ -132,7 +137,7 @@ def unpack(zip_path, root=None):
                 local = os.path.join(tmp, os.path.basename(member))
                 with zf.open(member) as src, open(local, "wb") as dst:
                     shutil.copyfileobj(src, dst)
-                p["run_json"] = extract_and_rebase(local, str(BS.protein_dir(path, p["key"])))
+                p["run_json"] = extract_and_rebase(local, str(BS.protein_dir(path, p)))
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
     BS.save_batch(path, batch)
