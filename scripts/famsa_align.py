@@ -22,6 +22,10 @@ CLI:  python scripts/famsa_align.py in.fasta out.aln
 """
 
 import argparse
+import shutil
+import signal
+import sys
+from pathlib import Path
 
 # residues FAMSA cannot read -> stand-ins aligned in their place
 FAMSA_MASK = {"U": "C", "O": "K", "J": "L"}
@@ -91,6 +95,51 @@ def align(fasta_str_list, aln_path):
             f.write(f">{head}\n")
             f.writelines(row[j:j + LINE_WIDTH] + "\n" for j in range(0, len(row), LINE_WIDTH))
     restore_residues(aln_path, fasta_str_list, FAMSA_MASK)
+
+
+def align_isolated(fasta_str_list, aln_path, timeout=1800):
+    """Align in a short-lived subprocess, via this module's own CLI.
+
+    pyfamsa 0.5.3.post1 can crash the interpreter outright on a large alignment —
+    observed as SIGSEGV and SIGABRT, non-deterministically: aligning the same
+    1003-sequence set eight times in one process succeeded once and died on the
+    second call the next two times. The signature is memory corruption inside
+    FAMSA's threaded code, and a fatal signal cannot be caught, so an in-process
+    call takes the whole application down with it (in the app, the Shiny worker
+    serving every session). It also leaks ~15 MB per call.
+
+    Running it in its own process turns every one of those into an ordinary
+    non-zero exit that the caller can fall back from, and returns the leaked
+    memory to the OS. Raises RuntimeError on crash, timeout or missing output;
+    callers already treat any exception as "fall back to Clustal Omega".
+    """
+    import subprocess
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        fasta_in = Path(tmpdir) / "align_in.fasta"
+        aln_tmp = Path(tmpdir) / "align_out.aln"
+        fasta_in.write_text("".join(fasta_str_list))
+        cmd = [sys.executable, "-I", str(Path(__file__).resolve()),
+               str(fasta_in), str(aln_tmp)]
+        try:
+            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        except subprocess.TimeoutExpired:
+            raise RuntimeError(f"FAMSA did not finish within {timeout}s")
+
+        if proc.returncode != 0:
+            # a fatal signal shows up as a negative return code
+            if proc.returncode < 0:
+                try:
+                    why = signal.Signals(-proc.returncode).name
+                except ValueError:
+                    why = f"signal {-proc.returncode}"
+                raise RuntimeError(f"FAMSA crashed ({why})")
+            raise RuntimeError(
+                f"FAMSA exited {proc.returncode}: {(proc.stderr or '').strip()[:300]}")
+        if not aln_tmp.exists():
+            raise RuntimeError("FAMSA wrote no alignment")
+        shutil.copyfile(aln_tmp, aln_path)
 
 
 def _read_records(path):

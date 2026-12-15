@@ -28,11 +28,16 @@ from derive_isoforms import derive_isoforms
 
 
 def _align_famsa(fasta_str_list, aln_path, reporter):
-    """Align in-process with pyfamsa; True on success, False (with a warning) to fall back."""
+    """Align with pyfamsa in its own process; True on success, False (with a warning) to fall back.
+
+    Isolated rather than in-process because pyfamsa can die on a fatal signal,
+    which would otherwise take the whole Shiny worker with it — see
+    famsa_align.align_isolated().
+    """
     _report(reporter, f"Aligning {len(fasta_str_list)} sequences with FAMSA…", stage="align")
     try:
         import famsa_align
-        famsa_align.align(fasta_str_list, aln_path)
+        famsa_align.align_isolated(fasta_str_list, aln_path)
     except Exception as e:  # noqa: BLE001 — any failure, incl. ImportError, falls back to clustalo
         _report(reporter, f"FAMSA alignment failed ({type(e).__name__}: {e}); "
                 "falling back to EBI Clustal Omega", stage="align", level="warning")
