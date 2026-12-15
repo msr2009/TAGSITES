@@ -61,9 +61,15 @@ Work down the numbered panels.
    FASTA. A gene with several products gets a dropdown. The default product is the one whose id
    equals the search term, else the UniProt entry, then the one with reagents designed, then with
    a structure, then the longest. Duplicates are flagged.
-3. **Reagents**: repair template (Homology arms, ssODN, PCR amplicon, SapTrap plasmid), arm
-   length, and the insert (a named tag or **Custom insert DNA**). These apply to every accepted
-   site.
+3. **Reagents**: one card per **reagent set** — a repair template (Homology arms, ssODN, PCR
+   amplicon, SapTrap plasmid) with its own arm length and insert(s) (named tags or **Custom
+   insert DNA**), plus an optional set name. **＋ Add reagent set** adds a card and **✕** removes
+   one. Every set is built for every accepted site, so one batch of marked sites yields, say, an
+   attB ssODN and an attL::mStayGold::attR amplicon in a single Output. Each set writes its own
+   subfolder per protein and its own batch-wide TSVs, named after the set (its name, else repair
+   type and inserts); a single set keeps the flat layout. With a batch open, **Apply to open
+   batch** rewrites just its reagent sets — sites, guides and statuses are untouched, so a
+   finished batch gains a second reagent type without re-marking anything.
 4. **Suggested sites**: how many sites to suggest per protein (default 2) and the masks.
    *Position*: no N-terminus, no C-terminus, guide cut within N bp. *Annotation*: constitutive
    sites only, signal / transit peptide and transmembrane (on by default), Pfam domains, all
@@ -106,7 +112,8 @@ opened; only accepted proteins keep their sites.
 
 ## 6. Output, save, reopen, share
 
-- **⬇ Output reagents (.zip)**: reagent files for accepted proteins plus combined TSVs.
+- **⬇ Output reagents (.zip)**: reagent files for accepted proteins plus combined TSVs, one
+  folder and one set of combined TSVs per reagent set when the batch has more than one.
   Reagent names are `{gene}_{uniprot}_{aa}{res}_{tag}`, or the product id when there is no gene.
 - **⬇ Batch (.zip)**: the whole batch as one file (`BATCH_MANIFEST.json` plus one ordinary run
   bundle per protein). Reopen it in panel 1 of Setup on any machine with the same database. The

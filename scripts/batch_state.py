@@ -2,7 +2,8 @@
 batch_state.py
 
 The batch app's one persistent record: {batch_dir}/{name}/{name}.batch.json. It holds the
-batch settings (repair type, inserts, arm length) and, per protein, the resolved product, its
+batch settings (one or more reagent sets, each a repair type with its own inserts and arm
+length — see reagent_sets) and, per protein, the resolved product, its
 run folder, review status, accepted sites and the guide chosen for each site. Every change is
 written atomically (temp file then replace, as run_status does), so a crash loses at most the
 last click; checkpoint() also keeps timestamped copies.
@@ -72,6 +73,37 @@ def name_prefix(protein):
     if gene and gene != pid:
         return "{}_{}".format(safe_name(gene), safe_name(pid))
     return safe_name(pid)
+
+
+def set_label(rset):
+    """Output label of one reagent set: its own name, else repair type and inserts."""
+    if rset.get("label"):
+        return safe_name(rset["label"])
+    parts = [rset.get("repair_type") or "ha"] + list(rset.get("inserts") or [])
+    return safe_name("-".join(str(p) for p in parts))
+
+
+def reagent_sets(settings):
+    """The batch's reagent sets.
+
+    A set is one repair template with its own arm length and insert list, so one batch of
+    marked sites can yield, say, an attB ssODN and an attL::tag::attR amplicon at once. A
+    batch written before sets existed carries the single repair_type / arm_length / inserts
+    keys, which read here as one set.
+    """
+    sets = settings.get("reagent_sets") or [
+        {"label": "", "repair_type": settings.get("repair_type", "ha"),
+         "arm_length": settings.get("arm_length"),
+         "inserts": list(settings.get("inserts") or []),
+         "custom_insert": settings.get("custom_insert", "")}]
+    out = []
+    for s in sets:
+        s = dict(s)
+        s["repair_type"] = s.get("repair_type") or "ha"
+        s["inserts"] = list(s.get("inserts") or [])
+        s["custom_insert"] = s.get("custom_insert") or ""
+        out.append(s)
+    return out
 
 
 def new_batch(name, settings, proteins, root=None):

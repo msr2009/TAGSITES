@@ -42,6 +42,14 @@ _BATCH_STYLE = """
     .ts-mask-group-label { font-size: 0.78rem; font-weight: 600; color: #495057;
                            margin-bottom: 0.1rem; }
     .ts-mask-group .ts-inline-row { flex-wrap: nowrap; }
+    .ts-set-card { border: 1px solid #dee2e6; border-radius: 6px; background: #fbfcfe;
+                   padding: 0.45rem 0.7rem 0.2rem; margin-bottom: 0.5rem; max-width: 760px; }
+    .ts-set-head { display: flex; align-items: center; gap: 0.5rem; margin-bottom: 0.25rem; }
+    .ts-set-head .ts-set-n { font-size: 0.8rem; font-weight: 700; color: #495057;
+                             white-space: nowrap; }
+    .ts-set-head .shiny-input-container { margin-bottom: 0 !important; flex: 1; min-width: 0; }
+    .ts-set-head .btn { line-height: 1; padding: 0.1rem 0.45rem; }
+    .ts-set-card .shiny-input-container { margin-bottom: 0.25rem !important; }
     .ts-repair .form-check-inline { margin-right: 1rem; }
     .ts-repair .form-check-label { font-size: 0.8rem; white-space: nowrap; }
     .ts-db-info { font-size: 0.8rem; color: #343a40; margin: 0 0 0.4rem; }
@@ -133,26 +141,21 @@ def batch_setup_ui():
             # ── Panel 3: reagents ─────────────────────────────────────────────
             ui.accordion_panel(
                 _hint("3 · Reagents",
-                      "Repair template and insert(s) for every accepted site."),
+                      "One card per reagent set; every set is built for every accepted site."),
                 ui.div(
+                    ui.output_ui("reagent_cards"),
                     ui.div(
-                        ui.input_radio_buttons(
-                            "repair_type", "Repair template",
-                            {"ha": "Homology arms", "ssodn": "ssODN", "amplicon": "PCR amplicon",
-                             "plasmid": "SapTrap plasmid"},
-                            selected="ssodn", inline=True, width="100%"),
-                        class_="ts-repair"),
-                    _inline(ui.tags.label("Arm length (bp)", class_="form-label"),
-                            ui.input_numeric("arm_length", None, value=45, min=20, max=1000)),
-                    ui.output_ui("insert_select"),
-                    ui.panel_conditional(
-                        "input.inserts && input.inserts.indexOf('Custom') >= 0",
-                        ui.input_text("custom_insert", "Custom insert DNA", value="",
-                                      width="100%")
-                    ),
-                    ui.p("A protein's own insert (second column of the list) replaces these "
-                         "for that protein. Guides default to the one nearest each site and "
-                         "can be changed per site in Review.", class_="section-hint mt-1"),
+                        ui.input_action_button("add_set", "＋ Add reagent set",
+                                               class_="btn-sm btn-outline-primary"),
+                        ui.output_ui("apply_sets"),
+                        class_="ts-inline-row mt-1"),
+                    ui.p("Each set is one repair template with its own inserts and arm length, "
+                         "so the same accepted sites can yield an attB ssODN and an "
+                         "attL::tag::attR amplicon in one output. Sets write a folder each in "
+                         "the ZIP. A protein's own insert (second column of the list) replaces "
+                         "a set's inserts for that protein. Guides default to the one nearest "
+                         "each site and can be changed per site in Review.",
+                         class_="section-hint mt-1"),
                     class_="inputs-inner",
                 ),
                 value="reagents",

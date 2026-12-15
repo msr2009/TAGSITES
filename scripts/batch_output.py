@@ -5,6 +5,11 @@ The batch app's Output Reagents: one ZIP holding a folder per accepted protein (
 the single-protein Reagents tab writes, named {gene}_{uniprot}_{site}_{tag}) plus combined
 TSVs across the batch, each with a leading `protein` column, and a summary.
 
+A batch may carry several reagent sets (batch_state.reagent_sets) — one repair template each,
+with its own inserts and arm length — so the same accepted sites yield, say, an attB ssODN and
+an attL::tag::attR amplicon in one pass. Each set then gets its own subfolder per protein and
+its own batch-wide combined TSVs; a single-set batch keeps the flat layout it always had.
+
 Arms are regenerated here, only for the accepted sites' chosen guides (rows_with_arms): the
 batch's run folders hold arm-less reagent TSVs.
 
@@ -30,10 +35,10 @@ COMBINED = ("_homology-arms.tsv", "_guides.tsv", "_oligos.tsv", "_saptrap-oligos
             "_genotyping-primers.tsv")
 
 
-def protein_inserts(protein, settings, tags):
-    """[(tag label, DNA)] for a protein: its own list insert, else the batch's inserts."""
-    names = [protein["insert"]] if protein.get("insert") else list(settings.get("inserts") or [])
-    custom = settings.get("custom_insert", "")
+def protein_inserts(protein, rset, tags):
+    """[(tag label, DNA)] for a protein: its own list insert, else the reagent set's."""
+    names = [protein["insert"]] if protein.get("insert") else list(rset.get("inserts") or [])
+    custom = rset.get("custom_insert", "")
     out = []
     for name in names:
         # a tags.tsv name, the batch's custom insert, or raw DNA from the list column
@@ -66,24 +71,35 @@ def _model_check(tsv):
 
 
 def protein_files(protein, settings, tags):
-    """[(filename, text)] for one accepted protein across its inserts, and its summary row."""
+    """[(set label, [(filename, text)])] for one accepted protein, and its summary row.
+
+    The set label is "" for a single-set batch, which keeps that batch's ZIP layout exactly as
+    it was; with several sets it names the per-set folder the files go in.
+    """
     df, guides, paths = protein_rows(protein)
-    repair = settings.get("repair_type", "ha")
-    arm_len = int(settings.get("arm_length") or RB.ARM_DEFAULTS.get(repair, 500))
     sites = sorted(guides)
     selection = {r: {g} for r, g in guides.items()}
     geno = RB.load_genotyping(paths["geno"], sites)
     prefix = BS.name_prefix(protein)
     # where each site came from ("r1", "Cterm"), recorded by Review; empty for older batches
     ranks = {int(r): str(v) for r, v in (protein.get("site_ranks") or {}).items()}
-    files = []
-    inserts = protein_inserts(protein, settings, tags)
-    for tag, dna in inserts:
-        rows = RB.select_rows(df, selection, arm_len, repair,
-                              settings.get("options", {}).get("saptrap_tolerance", 0.2))
-        files += RB.build_files(rows, RB.batch_names(prefix, tag, ranks), repair, dna, tag, arm_len,
-                                settings.get("options"), genotyping=geno, df=df,
-                                region_fa=paths["region_fa"], genewise=paths["genewise"])
+    opts = settings.get("options", {})
+    rsets = BS.reagent_sets(settings)
+    per_set, used = [], []
+    for rset in rsets:
+        repair = rset.get("repair_type", "ha")
+        arm_len = int(rset.get("arm_length") or RB.ARM_DEFAULTS.get(repair, 500))
+        inserts = protein_inserts(protein, rset, tags)
+        files = []
+        for tag, dna in inserts:
+            rows = RB.select_rows(df, selection, arm_len, repair,
+                                  opts.get("saptrap_tolerance", 0.2))
+            files += RB.build_files(rows, RB.batch_names(prefix, tag, ranks), repair, dna, tag,
+                                    arm_len, settings.get("options"), genotyping=geno, df=df,
+                                    region_fa=paths["region_fa"], genewise=paths["genewise"])
+        # one set keeps the flat layout; several are kept apart by folder and file name
+        per_set.append((BS.set_label(rset) if len(rsets) > 1 else "", files))
+        used.append({"inserts": [t for t, _ in inserts], "repair": repair, "arm": arm_len})
     status, message = _model_check(paths["tsv"])
     site_labels = []
     for r in sites:
@@ -91,10 +107,12 @@ def protein_files(protein, settings, tags):
         site_labels.append("{}{}".format(hit.iloc[0]["amino_acid"], r) if len(hit) else str(r))
     summary = {"protein": prefix, "input": protein["input"], "product": protein["product_id"],
                "gene": protein.get("gene") or "", "sites": ",".join(site_labels),
-               "inserts": ",".join(t for t, _ in inserts), "repair_type": repair,
-               "arm_length": arm_len, "gene_model": status, "gene_model_note": message,
+               "inserts": ";".join(",".join(u["inserts"]) for u in used),
+               "repair_type": ";".join(u["repair"] for u in used),
+               "arm_length": ";".join(str(u["arm"]) for u in used),
+               "gene_model": status, "gene_model_note": message,
                "accepted_at": protein.get("accepted_at") or ""}
-    return files, summary
+    return per_set, summary
 
 
 def _merge(texts_by_protein):
@@ -114,7 +132,7 @@ def build_batch_zip(batch, dest):
     tags = RB.load_tag_table()
     settings = batch.get("settings", {})
     name = batch["name"]
-    combined = {suffix: [] for suffix in COMBINED}
+    combined = {}                       # (set label, file suffix) -> [(protein, text)]
     summaries, n_files, errors = [], 0, []
     with zipfile.ZipFile(dest, "w", zipfile.ZIP_DEFLATED) as zf:
         for p in batch["proteins"]:
@@ -122,31 +140,35 @@ def build_batch_zip(batch, dest):
                 continue
             prefix = BS.name_prefix(p)
             try:
-                files, summary = protein_files(p, settings, tags)
+                per_set, summary = protein_files(p, settings, tags)
             except Exception as e:   # one bad protein is reported, not fatal to the batch
                 errors.append("{}\t{}: {}".format(prefix, type(e).__name__, e))
                 continue
-            # several inserts give several files of one kind; merge them per protein
-            per_kind = {}
-            for fname, text in files:
-                suffix = next((s for s in COMBINED if fname.endswith(s)), None)
-                if suffix:
-                    per_kind.setdefault(suffix, []).append(text)
-                else:
-                    zf.writestr("{}/{}".format(prefix, fname), text)
+            for label, files in per_set:
+                folder = "{}/{}".format(prefix, label) if label else prefix
+                stem = "{}_{}".format(prefix, label) if label else prefix
+                # several inserts give several files of one kind; merge them per protein
+                per_kind = {}
+                for fname, text in files:
+                    suffix = next((s for s in COMBINED if fname.endswith(s)), None)
+                    if suffix:
+                        per_kind.setdefault(suffix, []).append(text)
+                    else:
+                        zf.writestr("{}/{}".format(folder, fname), text)
+                        n_files += 1
+                for suffix, texts in per_kind.items():
+                    # insert-independent rows (genotyping primers) repeat per insert; keep one
+                    body = [ln for t in texts for ln in t.rstrip("\n").split("\n")[1:]]
+                    merged = "\n".join([texts[0].split("\n", 1)[0]] + list(dict.fromkeys(body)))
+                    merged += "\n"
+                    zf.writestr("{}/{}{}".format(folder, stem, suffix), merged)
+                    combined.setdefault((label, suffix), []).append((prefix, merged))
                     n_files += 1
-            for suffix, texts in per_kind.items():
-                # insert-independent rows (genotyping primers) repeat per insert; keep one
-                body = [ln for t in texts for ln in t.rstrip("\n").split("\n")[1:]]
-                merged = "\n".join([texts[0].split("\n", 1)[0]] + list(dict.fromkeys(body)))
-                merged += "\n"
-                zf.writestr("{}/{}{}".format(prefix, prefix, suffix), merged)
-                combined[suffix].append((prefix, merged))
-                n_files += 1
             summaries.append(summary)
-        for suffix, texts in combined.items():
+        for (label, suffix), texts in combined.items():
             if texts:
-                zf.writestr("{}{}".format(name, suffix), _merge(texts))
+                root = "{}_{}".format(name, label) if label else name
+                zf.writestr("{}{}".format(root, suffix), _merge(texts))
         if summaries:
             cols = list(summaries[0])
             body = ["\t".join(cols)] + ["\t".join(str(s[c]).replace("\t", " ") for c in cols)

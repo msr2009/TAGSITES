@@ -122,12 +122,16 @@ scripts/                # core analysis executables
                               # TSVs + GenBank) for chosen sites, no Shiny; used by the Reagents
                               # tab and the batch app. CLI --run_json --sites --insert
   batch_state.py              # batch app: {batch}.batch.json (settings, per-protein status,
-                              # sites, guides); atomic saves, checkpoints
+                              # sites, guides); atomic saves, checkpoints. settings carry one or
+                              # more reagent sets (reagent_sets(): a repair type with its own
+                              # inserts and arm length); a pre-sets batch's flat
+                              # repair_type/inserts/arm_length keys read as a single set
   batch_inputs.py             # batch app: protein list -> database products (gene, accession,
                               # WB id, FASTA), default product per gene, duplicates
   batch_prepare.py            # batch app: export run folders (no arms), EBI runs for misses,
                               # preload the Results cache, alignment PDFs in a subprocess
-  batch_output.py             # batch app: reagent ZIP of accepted proteins + combined TSVs
+  batch_output.py             # batch app: reagent ZIP of accepted proteins + combined TSVs,
+                              # one folder and one combined set per reagent set (flat for one)
   batch_bundle.py             # batch app: the whole batch as one ZIP (batch JSON + one
                               # single-app run bundle per protein); pack / unpack
   proteome_run.py             # batch driver: runs the analysis tasks for every protein of

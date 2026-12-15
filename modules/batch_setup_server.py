@@ -20,6 +20,7 @@ import batch_state as BS  # noqa: E402
 import proteome_db as P  # noqa: E402
 import reagent_bundle as RB  # noqa: E402
 
+from modules.batch_setup_ui import _inline  # noqa: E402
 from modules.setup_server import _off_loop  # noqa: E402
 from modules.ui_helpers import compact_file_input  # noqa: E402
 
@@ -98,19 +99,198 @@ def batch_setup_server(input, output, session, bstate):
             if not input.batch_name():
                 ui.update_text("batch_name", value=time.strftime("batch_%Y%m%d"))
 
-    @reactive.effect
-    @reactive.event(input.repair_type)
-    def _arm_default():
-        """Arm length follows the repair type's default, as in the Reagents tab."""
-        ui.update_numeric("arm_length", value=RB.ARM_DEFAULTS.get(input.repair_type(), 500))
+    # ── reagent sets ─────────────────────────────────────────────────────────
+    # one card per set; ids are handed out once and never reused, so a stale click count
+    # from a removed card can never be read back as a fresh press
+    counter = {"n": 0}
+    seen = {}                           # card id -> last seen remove-button count
+
+    def _new_card():
+        """A card at the app's defaults (ssODN / FLAG)."""
+        counter["n"] += 1
+        return {"id": counter["n"], "label": "", "repair_type": "ssodn",
+                "arm_length": RB.ARM_DEFAULTS.get("ssodn", 45),
+                "inserts": ["FLAG"] if "FLAG" in _TAGS else list(_TAGS)[:1],
+                "custom_insert": ""}
+
+    def _as_card(rset):
+        """A saved reagent set as a card."""
+        counter["n"] += 1
+        repair = rset.get("repair_type") or "ha"
+        return {"id": counter["n"], "label": rset.get("label") or "", "repair_type": repair,
+                "arm_length": int(rset.get("arm_length") or RB.ARM_DEFAULTS.get(repair, 500)),
+                "inserts": list(rset.get("inserts") or []),
+                "custom_insert": rset.get("custom_insert") or ""}
+
+    cards = reactive.Value([_new_card()])
+
+    def _snapshot():
+        """The cards with each one's values read back from its inputs."""
+        out = []
+        with reactive.isolate():
+            for c in cards.get():
+                c, i = dict(c), c["id"]
+                for key, stem in (("label", "rs_label"), ("repair_type", "rs_repair"),
+                                  ("arm_length", "rs_arm"), ("custom_insert", "rs_custom"),
+                                  ("inserts", "rs_inserts")):
+                    try:
+                        v = input["{}_{}".format(stem, i)]()
+                    except Exception:
+                        continue
+                    if v is not None:
+                        c[key] = list(v) if key == "inserts" else v
+                out.append(c)
+        return out
+
+    def _card_ui(c, n, removable):
+        """One reagent-set card: name, repair template, arm length, inserts."""
+        i = c["id"]
+        choices = list(_TAGS) + ["Custom"]
+        body = [
+            ui.div(ui.span("Set {}".format(n), class_="ts-set-n"),
+                   ui.input_text("rs_label_{}".format(i), None, value=c.get("label", ""),
+                                 placeholder="name (optional) — labels this set's files"),
+                   ui.input_action_button("rs_del_{}".format(i), "✕", disabled=not removable,
+                                          class_="btn-sm btn-outline-danger"),
+                   class_="ts-set-head"),
+            ui.div(ui.input_radio_buttons(
+                "rs_repair_{}".format(i), None,
+                {"ha": "Homology arms", "ssodn": "ssODN", "amplicon": "PCR amplicon",
+                 "plasmid": "SapTrap plasmid"},
+                selected=c.get("repair_type", "ssodn"), inline=True, width="100%"),
+                class_="ts-repair"),
+            _inline(ui.tags.label("Arm length (bp)", class_="form-label"),
+                    ui.input_numeric("rs_arm_{}".format(i), None, min=20, max=1000,
+                                     value=int(c.get("arm_length") or 45))),
+            ui.input_selectize("rs_inserts_{}".format(i), "Insert(s)", choices=choices,
+                               selected=list(c.get("inserts") or []), multiple=True,
+                               width="100%"),
+        ]
+        # the custom field appears once Custom is among this set's inserts
+        if "Custom" in (c.get("inserts") or []):
+            body.append(ui.input_text("rs_custom_{}".format(i), "Custom insert DNA",
+                                      value=c.get("custom_insert", ""), width="100%"))
+        return ui.div(*body, class_="ts-set-card")
 
     @render.ui
-    def insert_select():
-        """Insert library multi-select (tables/tags.tsv plus Custom)."""
-        choices = list(_TAGS) + ["Custom"]
-        return ui.input_selectize("inserts", "Insert(s)", choices=choices,
-                                  selected=[c for c in choices if c == "FLAG"][:1],
-                                  multiple=True, width="100%")
+    def reagent_cards():
+        """Every reagent set, drawn from the card state (never from the inputs)."""
+        cur = cards.get()
+        # redrawing an action button resets its count, so the remove baselines go with it
+        seen.clear()
+        return ui.div(*[_card_ui(c, n + 1, len(cur) > 1) for n, c in enumerate(cur)])
+
+    @reactive.effect
+    @reactive.event(input.add_set)
+    def _add_set():
+        """Append a card, keeping what is typed in the others."""
+        cards.set(_snapshot() + [_new_card()])
+        seen.clear()
+
+    @reactive.effect
+    def _remove_set():
+        """Drop the card whose ✕ was pressed; the first pass after a redraw only takes
+        baselines, since re-rendering a button resets its count."""
+        ids = [c["id"] for c in cards.get()]
+        fired = None
+        for i in ids:
+            try:
+                n = int(input["rs_del_{}".format(i)]())
+            except Exception:
+                n = 0
+            if i in seen and n > seen[i]:
+                fired = i
+            seen[i] = n
+        if fired is None or len(ids) < 2:
+            return
+        cards.set([c for c in _snapshot() if c["id"] != fired])
+        seen.clear()
+
+    @reactive.effect
+    def _repair_changed():
+        """Arm length follows the repair type's default, as in the Reagents tab."""
+        for c in cards.get():
+            i = c["id"]
+            try:
+                repair = input["rs_repair_{}".format(i)]()
+            except Exception:
+                continue
+            if repair and repair != c["repair_type"]:
+                with reactive.isolate():
+                    rows = [dict(x, repair_type=repair,
+                                 arm_length=RB.ARM_DEFAULTS.get(repair, 500))
+                            if x["id"] == i else x for x in _snapshot()]
+                ui.update_numeric("rs_arm_{}".format(i),
+                                  value=RB.ARM_DEFAULTS.get(repair, 500))
+                cards.set(rows)
+                return
+
+    @reactive.effect
+    def _inserts_changed():
+        """Redraw a card when Custom joins or leaves its inserts (that field is conditional)."""
+        for c in cards.get():
+            try:
+                sel = list(input["rs_inserts_{}".format(c["id"])]() or [])
+            except Exception:
+                continue
+            if ("Custom" in sel) != ("Custom" in (c.get("inserts") or [])):
+                cards.set(_snapshot())
+                seen.clear()
+                return
+
+    def _collect_sets():
+        """The cards as reagent sets, or None after reporting what is missing."""
+        out = []
+        for c in _snapshot():
+            inserts = list(c.get("inserts") or [])
+            custom = (c.get("custom_insert") or "").strip()
+            if "Custom" in inserts and not custom:
+                ui.notification_show("Enter the custom insert DNA.", type="warning")
+                return None
+            repair = c.get("repair_type") or "ha"
+            out.append({"label": (c.get("label") or "").strip(), "repair_type": repair,
+                        "arm_length": int(c.get("arm_length")
+                                          or RB.ARM_DEFAULTS.get(repair, 500)),
+                        "inserts": inserts, "custom_insert": custom})
+        labels = [BS.set_label(s) for s in out]
+        # sets share a folder name when their labels collide, so one would overwrite the other
+        if len(out) > 1 and len(set(labels)) != len(labels):
+            ui.notification_show("Two reagent sets would be named '{}'; give them different "
+                                 "names.".format(next(l for l in labels if labels.count(l) > 1)),
+                                 type="error", duration=8)
+            return None
+        return out
+
+    def _settings_from_sets(sets):
+        """Reagent keys of a batch's settings: the sets, plus the first as the old flat keys
+        so a build without reagent sets still reads the batch."""
+        first = sets[0]
+        return {"reagent_sets": sets, "repair_type": first["repair_type"],
+                "arm_length": first["arm_length"], "inserts": first["inserts"],
+                "custom_insert": first["custom_insert"]}
+
+    @render.ui
+    def apply_sets():
+        """Button to write the cards onto the batch already open (none when there is none)."""
+        bstate["rev"].get()
+        if not bstate.get("path"):
+            return ui.div()
+        return ui.input_action_button("apply_open", "Apply to open batch",
+                                      class_="btn-sm btn-outline-success")
+
+    @reactive.effect
+    @reactive.event(input.apply_open)
+    def _apply_open():
+        """Replace the open batch's reagent sets; sites, guides and statuses are untouched."""
+        path, data = bstate.get("path"), bstate.get("data")
+        sets = _collect_sets()
+        if not path or not data or sets is None:
+            return
+        data.setdefault("settings", {}).update(_settings_from_sets(sets))
+        BS.save_batch(path, data)
+        bstate["rev"].set(bstate["rev"].get() + 1)
+        ui.notification_show("{}: {} reagent set(s) saved. Output reagents to build "
+                             "them.".format(data["name"], len(sets)), duration=6)
 
     # ── open a saved batch ───────────────────────────────────────────────────
     @render.ui
@@ -148,6 +328,9 @@ def batch_setup_server(input, output, session, bstate):
         elif db:
             ui.notification_show("Batch database {} is missing; using {}".format(
                 db, P.default_path()), type="warning", duration=10)
+        # panel 3 shows the batch's own sets, so they can be edited and reapplied
+        cards.set([_as_card(s) for s in BS.reagent_sets(data.get("settings", {}))])
+        seen.clear()
         bstate["path"], bstate["data"] = path, data
         bstate["rev"].set(bstate["rev"].get() + 1)
         bstate["start"].set(bstate["start"].get() + 1)
@@ -280,15 +463,13 @@ def batch_setup_server(input, output, session, bstate):
             ui.notification_show("A batch named '{}' exists; open it or choose another "
                                  "name.".format(name), type="error", duration=8)
             return
-        inserts = list(input.inserts() or [])
-        if "Custom" in inserts and not input.custom_insert().strip():
-            ui.notification_show("Enter the custom insert DNA.", type="warning")
+        sets = _collect_sets()
+        if sets is None:
             return
         if input.ebi_for_missing() and not input.email().strip():
             ui.notification_show("EBI analyses need an email address.", type="warning")
             return
-        settings = {"repair_type": input.repair_type(), "arm_length": int(input.arm_length()),
-                    "inserts": inserts, "custom_insert": input.custom_insert().strip(),
+        settings = {**_settings_from_sets(sets),
                     "ebi_for_missing": bool(input.ebi_for_missing()),
                     "email": input.email().strip(),
                     "site_filters": {
