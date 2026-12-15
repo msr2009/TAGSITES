@@ -24,6 +24,9 @@ changing task types. The app reads it at startup via `scripts/task_registry.py`.
       "result_type":   "continuous" | "range" | "none",
       "output_suffix": ".ext",
       "colors":        ["#hex1", "#hex2", "#hex3"],   (optional; continuous tasks only)
+      "track_labels":  { "<column suffix>": "Label ({scope})" },  (optional; continuous tasks:
+                                                     Results plot / Color-by / legend names)
+      "fixed_tracks":  { "<column>": "Label" },     (optional; fixed-name columns, e.g. phastCons)
       "selectable":    true | false,                  (false = auto-injected, not user-selectable)
       "companions":    { "<key>": ".ext", ... },       (optional sidecar files)
       "params": {
@@ -35,13 +38,37 @@ changing task types. The app reads it at startup via `scripts/task_registry.py`.
         }
       }
     }
-  }
+  },
+  "sources": {                                     (range-row source key -> how it is shown)
+    "<source>": {
+      "label":   "DeepTMHMM2",       (row / legend / hover text: the exact tool name)
+      "tool":    "...",              (optional; row-label tooltip text, else label; the
+                                      version from {output}.meta.json is added below it)
+      "color":   "#hex",             (fallback colour; annotations use the shared palette)
+      "groups":  ["topology"],       (source_groups membership: domains, sites, mutations,
+                                      topology, disorder; drives Color-by and topology handling)
+      "row":     "deeptmhmm",        (optional; sources with the same row share a panel row)
+      "paint":   3,                  (optional; structure paint priority, higher on top)
+      "palette": false,              (optional; fixed colours instead of the palette)
+      "panel":   false               (optional; not drawn in the feature panel)
+    }
+  },
+  "source_groups": { "topology": "Topology", ... }
 }
 ```
 
+`sources` is ordered: the first entry is the feature panel's bottom row. Analysis scripts
+write only the source key (column 1 of a range file); everything else about how it is shown
+comes from this block (`scripts/task_registry.py` `source_*` accessors), including the
+canvas renderer, which receives `featureRows` and per-feature `label` in the plot payload.
+A source with no entry (e.g. InterPro's PANTHER) is never drawn. The tool version comes
+from the task's `{output}.meta.json` (`"tool"`, `"version"`) when the script writes one,
+and appears in hover and legends (`utils/results.py:source_versions`).
+
 **What `config.py` derives from it:**
 `AVAILABLE_TASKS`, `SELECTABLE_TASKS`, `RESULTS_TYPE_DICT`, `ANALYSIS_COLORS`,
-`GLOBAL_KEYS`, `EXCLUDE_ARGS`, and the accessor helpers (`task_defaults`,
+`GLOBAL_KEYS`, `EXCLUDE_ARGS`, `DOMAIN_SOURCE_COLORS`, `TOPOLOGY_SOURCES`, and the
+accessor helpers (`task_defaults`,
 `task_choices`, `task_tooltips`, `task_hidden`, `task_script`,
 `task_output_suffix`, `task_companions`, `companion_path`).
 
@@ -154,7 +181,10 @@ Three steps; nothing else needs to change.
 ```
 
 The Setup form, progress display, CLI arg-string builder, and results plotting
-all read this block — no other config files need changing.
+all read this block — no other config files need changing. A `range` task also adds one
+`sources` entry per source key its script writes (label, colour, groups); without one its
+rows load but are not drawn. A script may write `{output}.meta.json` with `"tool"` and
+`"version"` to show its version in hover and legends.
 
 ### Step 2 — add the analysis script to `scripts/`
 

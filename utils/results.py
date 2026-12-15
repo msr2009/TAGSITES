@@ -16,6 +16,8 @@ from config import PLOT_LINE_COLORS, SECONDARY_STRUCTURE_COLORS
 from scripts.task_registry import companion_path
 from scripts.paired_features import is_paired, split_paired_rows
 from scripts.topology_labels import model_from_meta, relabel_legacy
+from scripts.task_registry import (fixed_tracks, paint_order, palette_sources, panel_rows,
+                                   source_label, source_tool, sources_in_group, track_labels)
 from utils.insertions import insertion_rows
 
 
@@ -461,7 +463,52 @@ def load_run_metadata(json_in):
         "pdb_path": pdb_path,
         "seq_len": len(query_seq),
         "track_names": track_display_names(j),
+        "source_versions": source_versions(j),
     }
+
+
+def _sidecar_tool_version(meta):
+    """(source key, version) a task's .meta.json records, or (None, None).
+
+    New sidecars carry "tool" and "version"; topology sidecars written before that are read
+    from their BioLib app pin ("DTU/DeepTMHMM2:0.0.18") or local model sha.
+    """
+    tool, version = meta.get("tool"), meta.get("version")
+    if tool:
+        return tool, str(version) if version else None
+    if model_from_meta(meta) == "v2":
+        app = str(meta.get("app", ""))
+        if ":" in app:
+            return "DeepTMHMM2", app.rsplit(":", 1)[1]
+        sha = str(meta.get("sha") or "")
+        return "DeepTMHMM2", f"local {sha[:7]}" if sha else None
+    return None, None
+
+
+def source_versions(j):
+    """Map each range-row source to the tool version its task's .meta.json recorded."""
+    versions = {}
+    for task, v in j.get("tasks", {}).items():
+        output_path = v.get("args", {}).get("output", "")
+        meta_path = f"{output_path}.meta.json"
+        if not output_path or not os.path.exists(meta_path):
+            continue
+        try:
+            with open(meta_path) as f:
+                tool, version = _sidecar_tool_version(json.load(f))
+        except (OSError, ValueError):
+            continue
+        if tool and version:
+            versions[tool] = version
+    return versions
+
+
+def source_tool_info(source, versions=None):
+    """Row-label tooltip for a source: its tool name, and the version the run recorded."""
+    info = {"label": source_tool(source)}
+    if (versions or {}).get(source):
+        info["version"] = versions[source]
+    return info
 
 
 def track_display_names(j):
@@ -471,19 +518,15 @@ def track_display_names(j):
         analysis = v.get("type", "")
         args = v.get("args", {})
         job = _job_label(task, analysis)
-        if analysis == "blast":
-            # Swiss-Prot searches are named for the database, scoped searches for their clade
-            if "swissprot" in str(args.get("db", "")).lower():
-                scope = "Swiss-Prot"
-            else:
-                scope = v.get("scope_name") or job
-            names[task] = f"Conservation ({scope})"
-        elif analysis == "plddt":
-            names[task] = "Structure confidence (pLDDT)"
-            names[task + "_sasa"] = "Solvent accessibility (rSASA)"
-            names[task + "_hydro"] = "Hydrophobic exposure"
-        elif analysis == "reagents":
-            names["PHASTCONS_phastcons"] = "phastCons"
+        # Swiss-Prot searches are named for the database, scoped searches for their clade
+        if "swissprot" in str(args.get("db", "")).lower():
+            scope = "Swiss-Prot"
+        else:
+            scope = v.get("scope_name") or job
+        # label templates live in task_definitions.json (track_labels, fixed_tracks)
+        for suffix, template in track_labels(analysis).items():
+            names[task + suffix] = template.format(scope=scope, job=job)
+        names.update(fixed_tracks(analysis))
     # two tracks that resolve to one label (e.g. two pLDDT jobs) keep their job name apart
     counts = {}
     for label in names.values():
@@ -608,10 +651,8 @@ def plot_results(aa_df, range_df, title="Results Plot"):
     # "Transmembrane" (both Phobius) are visually distinguishable, not just
     # all-Phobius-is-purple.
     height = 2
-    y_positions = {"Phobius": 2, "DeepTMHMM": 4, "DeepTMHMM2": 4, "Pfam": 6, "modification": 8,
-                   "hydrophobic_patch": 10, "UniProt": 12, "UniProt_site": 14,
-                   "UniProt_disorder": 16, "secondary_structure": 18,
-                   "query_insertion": 20}
+    rows = _present_rows(range_df)
+    y_positions = {s: 2 * (i + 1) for i, (_, sources, _) in enumerate(rows) for s in sources}
     color_map = _annotation_color_map(range_df)
 
     # opacity for hydrophobic patches scales with total patch hydrophobicity
@@ -644,7 +685,7 @@ def plot_results(aa_df, range_df, title="Results Plot"):
             display_name = str(desc)
             color = SECONDARY_STRUCTURE_COLORS.get(str(desc), color)
         else:
-            display_name = f"{desc} ({source})"
+            display_name = f"{desc} ({source_label(source)})"
         first_of_label = key not in legend_seen
         legend_seen.add(key)
         fig.add_trace(
@@ -662,8 +703,8 @@ def plot_results(aa_df, range_df, title="Results Plot"):
         )
     fig.update_layout(yaxis2=dict(
         tickmode="array",
-        tickvals=list(y_positions.values()),
-        ticktext=list(y_positions.keys()),
+        tickvals=[2 * (i + 1) for i in range(len(rows))],
+        ticktext=[label for _, _, label in rows],
         fixedrange=True,
     ))
     fig.update_xaxes(title_text="Position (aa)", row=2, col=1)
@@ -828,27 +869,6 @@ def _residue_colors_plddt(aa_df, task_name):
     return colors
 
 
-def residue_colors_for_domains(range_df, seq_len):
-    """Compute per-residue hex colors for domain annotations.
-
-    Each residue gets the color of the first domain covering it; overlapping
-    domains are colored by their source priority. Unannotated residues get a
-    light gray.
-    Returns a list of seq_len hex strings (index 0 = residue 1).
-    """
-    colors = ["#e8e8e8"] * seq_len
-    # apply by source priority: modifications on top
-    priority = ["Pfam", "Phobius", "DeepTMHMM", "DeepTMHMM2", "modification"]
-    for source in priority:
-        subset = range_df[range_df["source"] == source]
-        color = DOMAIN_SOURCE_COLORS.get(source, "#888888")
-        for _, row in subset.iterrows():
-            start, stop = int(row["start"]), int(row["stop"])
-            stop = min(stop, seq_len)
-            colors[start - 1:stop] = [color] * (stop - (start - 1))
-    return colors
-
-
 # Qualitative palette for unique-per-annotation coloring — saturated, maximally distinct
 _ANNOTATION_PALETTE = [
     "#e41a1c", "#1565c0", "#2e7d32", "#e65100", "#6a1b9a",
@@ -857,20 +877,19 @@ _ANNOTATION_PALETTE = [
     "#006064", "#880e4f", "#f9a825", "#1a237e", "#004d40",
 ]
 
-# Sources shown in the 2D feature panel
-_FEATURE_SOURCES = {"Pfam", "Phobius", "DeepTMHMM", "DeepTMHMM2", "modification",
-                    "hydrophobic_patch",
-                     "UniProt", "UniProt_site", "UniProt_disorder"}
+# Sources whose annotations each get a unique palette colour (task_definitions.json sources)
+_FEATURE_SOURCES = palette_sources()
 
 # Structure colorschemes built from annotations: __domains__ shows Pfam domains,
 # __sites__ shows UniProt-fetched features (minus mutagenesis) plus regex-predicted modification
 # sites, __mutations__ shows the UniProt mutagenesis positions
 # (topology sources have their own __topology__ scheme — see TOPOLOGY_SOURCES)
-DOMAIN_STRUCT_SOURCES = {"Pfam"}
-SITES_STRUCT_SOURCES = {"UniProt", "UniProt_site", "modification"}
+DOMAIN_STRUCT_SOURCES = set(sources_in_group("domains"))
+SITES_STRUCT_SOURCES = set(sources_in_group("sites"))
+MUTATION_SOURCES = set(sources_in_group("mutations"))
 # disorder is shown as its own track; it is deliberately NOT in SITES_STRUCT_SOURCES, so the
 # __sites__ colorscheme and the optional "UniProt site" mask both leave disordered stretches alone
-DISORDER_SOURCES = {"UniProt_disorder"}
+DISORDER_SOURCES = set(sources_in_group("disorder"))
 # UniProt mutagenesis rows are UniProt_site rows whose description starts with this label
 # (tables/uniprot_features.txt); the __mutations__ scheme shows them, __sites__ excludes them
 MUTATION_PREFIX = "Mutagenesis:"
@@ -892,9 +911,22 @@ def drop_large_mutagenesis(range_df, max_span=MAX_MUTAGENESIS_SPAN):
     too_long = (range_df["stop"] - range_df["start"] + 1) > max_span
     return range_df[~(is_mut & too_long)].reset_index(drop=True)
 
-# paint priority: last painted wins; modifications and UniProt features end up on top
-_FEATURE_PAINT_ORDER = ["Pfam", "Phobius", "DeepTMHMM", "DeepTMHMM2", "UniProt_disorder",
-                        "modification", "UniProt_site", "UniProt"]
+# paint priority: last painted wins (task_definitions.json sources' "paint")
+_FEATURE_PAINT_ORDER = paint_order()
+
+
+def _present_rows(range_df):
+    """Feature-panel rows with data, bottom-up: [(row_id, sources, label), ...].
+
+    A row's label names the sources present in it (DeepTMHMM and DeepTMHMM2 share a row).
+    """
+    present = set(range_df["source"]) if range_df is not None and not range_df.empty else set()
+    rows = []
+    for row_id, sources in panel_rows():
+        here = [s for s in sources if s in present]
+        if here:
+            rows.append((row_id, sources, " / ".join(source_label(s) for s in here)))
+    return rows
 
 
 def _annotation_color_map(range_df):
@@ -950,7 +982,7 @@ def residue_colors_for_annotations(range_df, seq_len, sources, mutations=None):
 
     shown = set(zip(rows["source"].astype(str), rows["description"].astype(str)))
     legend_items = [
-        {"color": color, "label": f"{desc} ({src})"}
+        {"color": color, "label": f"{desc} ({source_label(src)})"}
         for (src, desc), color in color_map.items()
         if (src, desc) in shown
     ]
@@ -992,7 +1024,7 @@ def residue_colors_for_topology(range_df, seq_len):
         stop = min(stop, seq_len)
         colors[start - 1:stop] = [color] * (stop - (start - 1))
     legend_items = [
-        {"color": color, "label": f"{desc} ({src})"}
+        {"color": color, "label": f"{desc} ({source_label(src)})"}
         for (src, desc), color in color_map.items()
         if src in TOPOLOGY_SOURCES
     ]
@@ -1137,16 +1169,18 @@ def residue_colors_for_isoforms(iso_result, seq_len):
     return colors, legend_items
 
 
-def build_plot_payload(aa_df, range_df, iso_result=None, title="Results", track_names=None):
+def build_plot_payload(aa_df, range_df, iso_result=None, title="Results", track_names=None,
+                       source_versions=None):
     """Serialize plot data for the native canvas renderer (tagsites_set_plot message).
 
     Returns a dict with lineTracks, rangeFeatures, isoformPane, and title, ready for
     JSON serialization. NaN values in aa_df are converted to None (→ null in JSON).
     """
-    y_positions = {"Phobius": 1, "DeepTMHMM": 3, "DeepTMHMM2": 3, "Pfam": 5, "modification": 7,
-                   "hydrophobic_patch": 9, "UniProt": 11, "UniProt_site": 13,
-                   "UniProt_disorder": 15, "secondary_structure": 17,
-                   "query_insertion": 19}
+    # feature-panel rows bottom-up, only those with data (task_definitions.json sources)
+    rows = _present_rows(range_df)
+    row_of = {s: row_id for row_id, sources, _ in rows for s in sources}
+    present_sources = set(range_df["source"]) if range_df is not None and not range_df.empty \
+        else set()
 
     line_tracks = []
     data_max = -float("inf")
@@ -1179,7 +1213,7 @@ def build_plot_payload(aa_df, range_df, iso_result=None, title="Results", track_
         color_map = _annotation_color_map(range_df)
         for _, row in range_df.iterrows():
             src = row["source"]
-            if src not in y_positions:
+            if src not in row_of:
                 continue
             key = (str(src), str(row["description"]))
             color = color_map.get(key, "#888888")
@@ -1195,10 +1229,16 @@ def build_plot_payload(aa_df, range_df, iso_result=None, title="Results", track_
                 "stop": int(row["stop"]),
                 "desc": desc,
                 "color": color,
-                "yRow": y_positions[src],
+                "row": row_of[src],
+                "label": source_label(src),
             })
 
     return {"title": title, "lineTracks": line_tracks, "rangeFeatures": range_features,
+            # each row's tools (label + recorded version) for the row-label tooltip
+            "featureRows": [{"id": row_id, "label": label,
+                             "tools": [source_tool_info(s, source_versions) for s in sources
+                                       if s in present_sources]}
+                            for row_id, sources, label in rows],
             "yMax": y_max, "isoformPane": _build_isoform_pane(iso_result, range_df)}
 
 

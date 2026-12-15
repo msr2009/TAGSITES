@@ -16,7 +16,7 @@ member-database signature prefixes to the same source names
 domains_remote.py's EBI TSV parsing already produces, so downstream code
 (utils/results.py) doesn't need to know which backend produced a row. Only
 "Pfam" rows are actually displayed by the app today (see
-utils/results.py's _FEATURE_SOURCES / _DOMAIN_STRUCT_SOURCES) — everything
+task_definitions.json's "sources" block) — everything
 else is written through for completeness (domain-count summaries, future use)
 but won't appear in the structure/domain panels either way.
 """

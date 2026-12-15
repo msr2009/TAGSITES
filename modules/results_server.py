@@ -13,7 +13,7 @@ from utils.results import (
     residue_colors_for_track,
     residue_colors_for_annotations,
     residues_for_sidechains,
-    DOMAIN_STRUCT_SOURCES, SITES_STRUCT_SOURCES, _select_rows,
+    DOMAIN_STRUCT_SOURCES, SITES_STRUCT_SOURCES, MUTATION_SOURCES, _select_rows,
     residue_colors_for_topology,
     residue_colors_for_isoforms,
     residue_colors_for_patches,
@@ -32,6 +32,7 @@ from utils.scoring import (
 )
 from utils.tag_filters import isoform_key, isoform_allowed_positions, topology_tag_allowed_positions
 from config import RESULTS_TYPE_DICT, DOMAIN_SOURCE_COLORS, TOPOLOGY_SOURCES
+from scripts.task_registry import group_label
 
 # color for residues masked outright (issue #38) — distinct from the white->green
 # score gradient; must match the client-side MASKED_HEX in www/tagsites.js
@@ -137,11 +138,12 @@ _FILTER_DEFAULTS = {"mask_signal": True, "mask_tm": True, "mask_inside": False,
                     "mask_outside": False, "nterm_policy": "warn", "cterm_policy": "warn"}
 
 
-# annotation color-by tracks → (sources, mutations filter; see residue_colors_for_annotations)
+# annotation color-by tracks → (sources, mutations filter; see residue_colors_for_annotations).
+# Sources come from task_definitions.json's source groups; the track id names the group
 _ANNOTATION_SCHEMES = {
     "__domains__":   (DOMAIN_STRUCT_SOURCES, None),
     "__sites__":     (SITES_STRUCT_SOURCES, False),
-    "__mutations__": ({"UniProt_site"}, True),
+    "__mutations__": (MUTATION_SOURCES, True),
 }
 
 
@@ -493,15 +495,14 @@ def results_server(input, output, session, shared_json, shared_sites, shared_res
             for col, fallback in other_cols:
                 choices[col] = names.get(col, fallback)
         if range_df is not None and not range_df.empty:
-            if not range_df[range_df["source"].isin(DOMAIN_STRUCT_SOURCES)].empty:
-                choices["__domains__"] = "Domains"
-            for track, label in (("__sites__", "Sites"), ("__mutations__", "Mutations")):
+            # one Color-by entry per annotation group with data, labelled from the registry
+            for track in ("__domains__", "__sites__", "__mutations__"):
                 scheme_sources, scheme_mut = _ANNOTATION_SCHEMES[track]
                 if not _select_rows(range_df, scheme_sources, scheme_mut).empty:
-                    choices[track] = label
+                    choices[track] = group_label(track.strip("_"))
             topology_sources = sorted(set(range_df["source"]) & set(TOPOLOGY_SOURCES))
             if topology_sources:
-                choices["__topology__"] = "Topology"
+                choices["__topology__"] = group_label("topology")
             if not range_df[range_df["source"] == "hydrophobic_patch"].empty:
                 choices["__hydrophobic_patch__"] = "Hydrophobic patches"
             if not range_df[range_df["source"] == "secondary_structure"].empty:
@@ -673,7 +674,8 @@ def results_server(input, output, session, shared_json, shared_sites, shared_res
         _push_rescore for the incremental path on later edits.
         """
         payload = build_plot_payload(aa_df, range_df, iso_result=iso_result, title=title,
-                                     track_names=meta.get("track_names"))
+                                     track_names=meta.get("track_names"),
+                                     source_versions=meta.get("source_versions"))
         payload["seq"] = meta.get("query_seq", "")
         payload["inputs"] = _input_names()
 
@@ -1150,7 +1152,7 @@ def results_server(input, output, session, shared_json, shared_sites, shared_res
 
         if topology_labels:
             topo_header = ui.div(
-                ui.span("Topology", class_="ts-matrix-name-label"),
+                ui.span(group_label("topology"), class_="ts-matrix-name-label"),
                 ui.span("Tag", class_="ts-matrix-col-label"),
                 class_="ts-topo-matrix-row ts-matrix-header",
             )

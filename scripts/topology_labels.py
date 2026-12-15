@@ -24,8 +24,9 @@ def model_from_meta(meta):
     """'v2' if a task .meta.json or cache/database _meta.json records DeepTMHMM2, else None."""
     if not isinstance(meta, dict):
         return None
-    # task sidecars: topology_remote.py writes "app", topology_deeptmhmm2.py writes "model"
-    for key in ("app", "model"):
+    # task sidecars: "tool" (every backend now), and before that topology_remote.py's "app"
+    # and topology_deeptmhmm2.py's "model"
+    for key in ("tool", "app", "model"):
         if "DeepTMHMM2" in str(meta.get(key, "")):
             return "v2"
     # cache _meta.json (and its copy in the database meta table): the last run's model

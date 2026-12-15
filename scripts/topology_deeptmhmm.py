@@ -17,6 +17,7 @@ with source always "DeepTMHMM" and description DeepTMHMM's own region word
 vocabulary. See ~/.claude/plans/i-m-considering-a-large-humble-sun.md.
 """
 
+import json
 import sys
 from pathlib import Path
 
@@ -77,6 +78,10 @@ def main(fasta_in, email, workingdir, clients_folder, outputfile, report=None,
     with open(outputfile, "w") as f_out:
         for row in region_rows:
             print("\t".join(row), file=f_out)
+    # tool / version sidecar, as the DeepTMHMM2 backends write (utils.results.source_versions)
+    with open(f"{outputfile}.meta.json", "w") as f_meta:
+        json.dump({"tool": source_for_model("v1"), "version": "1.0", "sequence": seq_name,
+                   "source": source_note}, f_meta)
 
     descriptions = sorted({row[3] for row in region_rows if len(row) > 3 and row[3]})
     if region_rows:

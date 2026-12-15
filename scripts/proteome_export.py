@@ -277,6 +277,11 @@ def export_analysis(pid, out_dir, run_name=None, conn=None, render_alignment=Tru
                 _write(_out(wd, rn, task), _lines(
                     [(r.source, r.start, r.stop + shift, r.description) for r in sub.itertuples()]))
                 note(task, "{} features".format(len(sub)))
+                if task == "topology":
+                    # tool / version sidecar, as the topology scripts write one
+                    tool, version = P.topology_tool(conn)
+                    _write(_out(wd, rn, task) + ".meta.json",
+                           json.dumps({"tool": tool, "version": version, "source": "proteome_db"}))
             elif task != "topology":
                 # the batch ingests a task's file only when its last status was ok
                 note(task, "no data in database")

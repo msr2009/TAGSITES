@@ -22,6 +22,7 @@ import argparse
 import functools
 import hashlib
 import json
+import re
 import sqlite3
 import sys
 from pathlib import Path
@@ -33,7 +34,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 sys.path.insert(0, str(_REPO_ROOT))
 
 from build_proteome_db import SCALE  # noqa: E402
-from topology_labels import model_from_meta, relabel_legacy  # noqa: E402
+from topology_labels import model_from_meta, relabel_legacy, source_for_model  # noqa: E402
 
 # the reagent parameters run_reagents / the batch stage designed with
 ARM_LENGTH, PAM, SEED_LEN = 1000, "NGG", 15
@@ -211,6 +212,17 @@ def _topology_model(conn):
     except ValueError:
         # the stored copy is cut at 2000 characters; its first run still names the model
         return "v2" if row and '"model": "v2"' in row[0] else None
+
+
+def topology_tool(conn):
+    """(source key, version) of the database's topology predictor, e.g. ('DeepTMHMM2',
+    'local 526f6c6'); version None when the stored meta does not name one."""
+    if _topology_model(conn) != "v2":
+        return source_for_model("v1"), None
+    row = conn.execute("SELECT value FROM meta WHERE key = 'topology_cache'").fetchone()
+    # the stored copy is cut at 2000 characters, so read the sha by pattern, not as JSON
+    m = re.search(r'"v2_sha": "([0-9a-f]{7})', row[0]) if row else None
+    return source_for_model("v2"), "local " + m.group(1) if m else None
 
 
 def get_features(pid, tracks=None, conn=None):

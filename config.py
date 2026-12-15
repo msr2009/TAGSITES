@@ -11,7 +11,7 @@ from task_registry import (
     AVAILABLE_TASKS, SELECTABLE_TASKS, GLOBAL_KEYS,
     task_defaults, task_choices, task_tooltips, task_hidden,
     task_script, task_output_suffix, task_companions, companion_path, result_type,
-    default_task_label,
+    default_task_label, source_colors, sources_in_group,
 )
 
 # species → NCBI taxid; "Other (search...)" is a sentinel for dynamic search.
@@ -58,19 +58,8 @@ PLOT_LINE_COLORS = ["#2a78d6", "#eb6834", "#1baf7a", "#eda100",
 ANALYSIS_COLORS["phastcons"] = ["#1b7837", "#5aae61", "#00441b"]
 RESULTS_TYPE_DICT["CONTINUOUS"].append("phastcons")
 
-# stable colors for domain/annotation sources (not task-type-keyed, stays in config)
-DOMAIN_SOURCE_COLORS = {
-    "Phobius":      "#9467bd",   # purple
-    "DeepTMHMM":    "#e377c2",   # pink — DeepTMHMM 1.0 topology, sits alongside Phobius
-    "DeepTMHMM2":   "#e377c2",   # same pink — DeepTMHMM2 (BioLib or local GPU backend)
-    "Pfam":         "#17becf",   # teal
-    "modification": "#d62728",   # red
-    "UniProt":      "#795548",   # brown — blocking features (lipidation, propeptide, ...)
-    "UniProt_site": "#8d6e63",   # lighter brown — informational features (binding site, motif, ...)
-    "UniProt_disorder": "#bcaaa4",  # palest brown — disordered Regions, split out of UniProt_site
-    "secondary_structure": "#d81b60",
-    "query_insertion": "#2e7d32",   # green — query residues most orthologs lack (conservation gaps)
-}
+# fallback colors per range-row source, from task_definitions.json's sources block
+DOMAIN_SOURCE_COLORS = source_colors()
 
 # secondary structure (pLDDT task's .ss.txt companion, scripts/dssp_numpy.py): fixed colors
 # per state, PyMOL-like, so helix / strand read the same in every run and on the structure
@@ -80,10 +69,9 @@ SECONDARY_STRUCTURE_COLORS = {
     "Coil":   "#e8e8e8",   # structure view only; coil has no range rows
 }
 
-# sources that describe protein topology (transmembrane/signal/orientation) — a run
-# may carry several; see utils/results.py and utils/tag_filters.py. Each label is the
-# exact predictor that wrote the rows (scripts/topology_labels.py)
-TOPOLOGY_SOURCES = ("Phobius", "DeepTMHMM", "DeepTMHMM2")
+# sources that describe protein topology (transmembrane/signal/orientation): the registry's
+# "topology" group. A run may carry several; see utils/results.py and utils/tag_filters.py
+TOPOLOGY_SOURCES = sources_in_group("topology")
 
 # EBI health banner above the main tabs (scripts/ebi_health.py). Off by default: the
 # app never probes EBI on its own; the check stays available as

@@ -36,7 +36,8 @@
 
   // Plot data (sent from Python via tagsites_set_plot)
   var lineTracks    = [];   // [{name, color, values[]}]  values[i] = score at pos i+1, null = NaN
-  var rangeFeatures = [];   // [{source, start, stop, desc, color, yRow}]
+  var rangeFeatures = [];   // [{source, start, stop, desc, color, row, label}]
+  var featureRows = [];     // [{id, label, tools: [{label, version}]}] bottom-up, rows with data
   var hiddenTracks  = new Set();
   var plotTitle     = "";
   var plotYMax      = 1.0;  // fixed y ceiling for the line panel
@@ -214,11 +215,9 @@
     return v.toFixed(2);
   }
 
-  // Range-feature rows that currently have data (order matches the annotations panel).
+  // Range-feature rows that currently have data, bottom-up, as the server laid them out.
   function activeFeatRows() {
-    return FEAT_ROWS.filter(function (name) {
-      return rangeFeatures.some(function (f) { return f.source === name; });
-    });
+    return featureRows;
   }
 
   // Lay legend items out left to right, wrapping to a new row when one would overflow.
@@ -519,15 +518,8 @@
 
   /* ── Feature panel (row 2: range annotations) ──────────────────────────────── */
 
-  // drawn bottom-up: the last entry is the top row. Structure-state rows (disorder, then
-  // secondary structure on top) sit together above the annotation rows
-  // DeepTMHMM (1.0) and DeepTMHMM2 share one slot: a run carries one of them
-  var FEAT_ROWS = ["Phobius", "DeepTMHMM", "DeepTMHMM2", "Pfam", "modification",
-                   "hydrophobic_patch",
-                   "UniProt", "UniProt_site", "UniProt_disorder", "secondary_structure"];
-  var FEAT_ROW_LABELS = {secondary_structure: "Sec. struct.", hydrophobic_patch: "Hydro. patch",
-                         UniProt: "UniProt", UniProt_site: "UniProt site",
-                         UniProt_disorder: "Disorder"};
+  // Row order and labels come from the payload's featureRows (task_definitions.json
+  // "sources", first entry = bottom row); nothing here names a source.
 
   function drawFeaturePanel(ctx, inf, layout) {
     var top = layout.featTop, h = layout.featH;
@@ -555,7 +547,7 @@
     // assign evenly-spaced y positions within the panel
     var n = activeRows.length;
     var dynYPos = {};
-    activeRows.forEach(function (name, idx) { dynYPos[name] = idx + 1; });
+    activeRows.forEach(function (row, idx) { dynYPos[row.id] = idx + 1; });
     // small half-row margin above/below the outermost rows instead of a full row's worth
     var dynYMin = 0.5, dynYMax = n + 0.5;
     var ySpan   = dynYMax - dynYMin;
@@ -565,16 +557,15 @@
     ctx.textBaseline = "middle";
     ctx.font         = "12px sans-serif";
     ctx.fillStyle    = "#777";
-    activeRows.forEach(function (name) {
-      var py = top + h - (dynYPos[name] - dynYMin) / ySpan * h;
+    activeRows.forEach(function (row) {
+      var py = top + h - (dynYPos[row.id] - dynYMin) / ySpan * h;
       ctx.strokeStyle = "#ebebeb";
       ctx.lineWidth   = 0.5;
       ctx.beginPath();
       ctx.moveTo(LEFT_GUTTER, py);
       ctx.lineTo(LEFT_GUTTER + inf.dataW, py);
       ctx.stroke();
-      var label = FEAT_ROW_LABELS[name] || (name.charAt(0).toUpperCase() + name.slice(1));
-      ctx.fillText(label, LEFT_GUTTER - 3, py);
+      ctx.fillText(row.label, LEFT_GUTTER - 3, py);
     });
 
     var r     = getXRange();
@@ -587,7 +578,7 @@
     ctx.clip();
 
     rangeFeatures.forEach(function (feat) {
-      var yv = dynYPos[feat.source];
+      var yv = dynYPos[feat.row];
       if (yv === undefined) return;
       if (feat.stop < r[0] || feat.start > r[1]) return;
 
@@ -1071,6 +1062,23 @@
     if (tip) tip.style.display = "none";
   }
 
+  // Feature row whose label sits under (cx, cy) in the left gutter, else null.
+  function featRowLabelAt(cx, cy, layout) {
+    var rows = activeFeatRows();
+    if (cx >= LEFT_GUTTER || !rows.length) return null;
+    if (cy < layout.featTop || cy > layout.featTop + layout.featH) return null;
+    // rows are evenly spaced bottom-up, as drawFeaturePanel lays them out
+    var idx = Math.floor((layout.featTop + layout.featH - cy) / (layout.featH / rows.length));
+    return rows[Math.max(0, Math.min(rows.length - 1, idx))];
+  }
+
+  // Tooltip lines for a row label: the tool behind it, with the version the run recorded.
+  function featRowToolLines(row) {
+    return (row.tools || []).map(function (t) {
+      return "Tool: " + t.label + (t.version ? "\nVersion: " + t.version : "");
+    });
+  }
+
   function updateTooltip(e) {
     if (seqArray.length === 0 && lineTracks.length === 0) { hideTooltip(); return; }
     var canvas = document.getElementById("ts_plot_div");
@@ -1079,6 +1087,11 @@
     var cx   = e.clientX - rect.left;
     var cy   = e.clientY - rect.top;
     var inf  = getCanvasInfo();
+    // tool information shows only over a feature row's label
+    if (inf) {
+      var labelRow = featRowLabelAt(cx, cy, getPanelLayout(inf.cssH));
+      if (labelRow) { showTooltip(cx, cy, featRowToolLines(labelRow)); return; }
+    }
     if (!inf || !inDataArea(cx, inf)) { hideTooltip(); return; }
 
     var pos    = xToPos(cx, inf);
@@ -1104,7 +1117,7 @@
         if (pos >= feat.start && pos <= feat.stop) {
           // single-residue features (sites, each bonded cysteine) show one position
           var where = feat.start === feat.stop ? feat.start : feat.start + "–" + feat.stop;
-          lines.push(feat.source + ": " + feat.desc + " (" + where + ")");
+          lines.push((feat.label || feat.source) + ": " + feat.desc + " (" + where + ")");
         }
       });
     }
@@ -1233,7 +1246,8 @@
       var inf    = getCanvasInfo();
       var layout = getPanelLayout(inf ? inf.cssH : 520);
       var inLegend = inf && cy >= layout.legendTop && cy <= layout.legendTop + layout.legendH;
-      canvas.style.cursor = inLegend ? "pointer" : "crosshair";
+      var onRowLabel = inf && featRowLabelAt(e.clientX - rect.left, cy, layout);
+      canvas.style.cursor = inLegend ? "pointer" : (onRowLabel ? "help" : "crosshair");
       updateTooltip(e);
     });
 
@@ -1655,6 +1669,7 @@
       .filter(function (tr) { return !/_(blast|plddt)$/.test(tr.id || tr.name); })
       .map(function (tr) { return tr.name; });
     rangeFeatures = msg.rangeFeatures || [];
+    featureRows   = msg.featureRows || [];
     seqArray      = (msg.seq || "").split("");
     scoreTrack    = msg.scoreTrack    || [];
     scoreFlags    = msg.scoreFlags    || [];

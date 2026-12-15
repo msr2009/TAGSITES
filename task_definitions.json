@@ -23,12 +23,36 @@
 		{ "label": "TOPOLOGY", "type": "topology",     "args": {} }
 	],
 
+	"_sources_comment": "How each range-row source key is shown in the Results panes (scripts/task_registry.py source_* accessors). Scripts write the key; nothing else in the app names it. Entries are feature-panel rows from the BOTTOM up. label: row / legend / hover text, the exact tool name. tool (optional): longer tool description for the row-label tooltip, else label; the version comes from the task's .meta.json. color: fallback colour (per-annotation colours come from the shared palette). row: sources with the same row share one panel row (a run carries one of them). groups: source_groups membership (Color-by schemes, topology handling). paint: structure-view paint priority, higher on top; absent = not painted by the annotation schemes. palette: false keeps a source out of the per-annotation palette (fixed colours). panel: false keeps it out of the feature panel. A source with no entry (e.g. InterPro's PANTHER, CDD) is never drawn; its label is the key.",
+	"sources": {
+		"Phobius":             { "label": "Phobius",      "color": "#9467bd", "groups": ["topology"], "paint": 2 },
+		"DeepTMHMM":           { "label": "DeepTMHMM",    "color": "#e377c2", "groups": ["topology"], "paint": 3, "row": "deeptmhmm" },
+		"DeepTMHMM2":          { "label": "DeepTMHMM2",   "color": "#e377c2", "groups": ["topology"], "paint": 3, "row": "deeptmhmm" },
+		"Pfam":                { "label": "Pfam",         "color": "#17becf", "groups": ["domains"],  "paint": 1 },
+		"modification":        { "label": "Modification", "tool": "regex_sites.py (tables/modification_sites.txt motifs)", "color": "#d62728", "groups": ["sites"],    "paint": 5 },
+		"hydrophobic_patch":   { "label": "Hydro. patch", "tool": "extract_from_pdb.py (structure model)", "color": "#888888", "groups": [] },
+		"UniProt":             { "label": "UniProt",      "tool": "UniProt features, blocking (uniprot_features.py)", "color": "#795548", "groups": ["sites"],    "paint": 7 },
+		"UniProt_site":        { "label": "UniProt site", "tool": "UniProt features, informational (uniprot_features.py)", "color": "#8d6e63", "groups": ["sites", "mutations"], "paint": 6 },
+		"UniProt_disorder":    { "label": "Disorder",     "tool": "UniProt disordered regions (uniprot_features.py)", "color": "#bcaaa4", "groups": ["disorder"], "paint": 4 },
+		"secondary_structure": { "label": "Sec. struct.", "tool": "dssp_numpy.py (DSSP 3-state, structure model)", "color": "#d81b60", "groups": [], "palette": false },
+		"query_insertion":     { "label": "Query insertion", "color": "#2e7d32", "groups": [], "palette": false, "panel": false }
+	},
+
+	"source_groups": {
+		"domains":   "Domains",
+		"sites":     "Sites",
+		"mutations": "Mutations",
+		"topology":  "Topology",
+		"disorder":  "Disorder"
+	},
+
 	"tasks": {
 		"blast": {
 			"script":        "blast_orthologs.py",
 			"result_type":   "continuous",
 			"output_suffix": ".jsd",
 			"colors":        ["#2e7d32", "#00838f", "#8bc34a"],
+			"track_labels":  { "": "Conservation ({scope})" },
 			"selectable":    true,
 			"companions": {
 				"alignment": ".aln",
@@ -50,6 +74,8 @@
 			"result_type":   "continuous",
 			"output_suffix": ".txt",
 			"colors":        ["#1565c0", "#6a1b9a", "#ad1457"],
+			"track_labels":  { "": "Structure confidence (pLDDT)", "_sasa": "Solvent accessibility (rSASA)",
+			                   "_hydro": "Hydrophobic exposure" },
 			"selectable":    true,
 			"companions": {
 				"sasa": ".sasa.txt",
@@ -120,6 +146,8 @@
 			"result_type":   "none",
 			"output_suffix": ".tsv",
 			"selectable":    false,
+			"_fixed_tracks_comment": "continuous columns with a fixed name, not keyed by task: the phastCons sidecar",
+			"fixed_tracks":  { "PHASTCONS_phastcons": "phastCons" },
 			"companions": {
 				"genotyping": ".genotyping.tsv"
 			},

@@ -89,8 +89,10 @@ def main(fasta_in, email, workingdir, clients_folder, outputfile, report=None,
     with open(outputfile, "w") as f_out:
         for row in rows:
             print("\t".join(row), file=f_out)
-    meta = dict(meta, model="DeepTMHMM2 (local)", sha=deeptmhmm2_config()["sha"],
-                sequence=seq_name, source=source_note)
+    sha = deeptmhmm2_config()["sha"]
+    # tool / version: the label and version the Results panes show (utils.results.source_versions)
+    meta = dict(meta, model="DeepTMHMM2 (local)", sha=sha, sequence=seq_name, source=source_note,
+                tool=source_for_model("v2"), version=f"local {sha[:7]}" if sha else None)
     with open(f"{outputfile}.meta.json", "w") as f_meta:
         json.dump(meta, f_meta)
 

@@ -148,7 +148,9 @@ def main(fasta_in, email, workingdir, clients_folder, outputfile, report=None,
         for region, start, stop in regions:
             print("\t".join((source_for_model("v2"), str(start), str(stop), region)),
                   file=f_out)
-    meta.update({"app": cfg["app"], "sequence": seq_name})
+    # tool / version: the label and version the Results panes show (utils.results.source_versions)
+    meta.update({"app": cfg["app"], "sequence": seq_name, "tool": source_for_model("v2"),
+                 "version": cfg["app"].rsplit(":", 1)[-1]})
     with open(f"{outputfile}.meta.json", "w") as f_meta:
         json.dump(meta, f_meta)
 
