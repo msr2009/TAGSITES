@@ -852,9 +852,10 @@
       var x0 = posToX(pos - 0.5, inf);
       var x1 = posToX(pos + 0.5, inf);
       var w  = x1 - x0;
-      if (w < 0.5) continue;
+      // cells narrower than a pixel still paint a 1 px column; skipping them blanked the row
+      // for long proteins in narrow windows
       ctx.fillStyle = scoreMasked[pos - 1] ? MASKED_HEX : scoreCmapHex(s / scoreMax);
-      ctx.fillRect(x0, top + 1, Math.max(w - 0.5, 0.5), h - 2);
+      ctx.fillRect(x0, top + 1, w >= 1 ? w - 0.5 : 1, h - 2);
     }
 
     ctx.restore();
@@ -972,7 +973,6 @@
       var x0   = posToX(pos - 0.5, inf);
       var x1   = posToX(pos + 0.5, inf);
       var w    = x1 - x0;
-      if (w < 0.5) continue;
 
       var isCommitted = committedSet.has(pos);
       var baseColor   = CLUSTALX_COLORS[aa] || "#555555";
@@ -998,7 +998,7 @@
         // box mode
         var boxColor = isCommitted ? "#28a745" : baseColor;
         ctx.fillStyle = boxColor;
-        ctx.fillRect(x0, top + 1, Math.max(w - 0.5, 0.5), LETTER_H - 2);
+        ctx.fillRect(x0, top + 1, w >= 1 ? w - 0.5 : 1, LETTER_H - 2);
       }
     }
 
