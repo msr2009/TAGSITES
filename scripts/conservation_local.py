@@ -201,6 +201,8 @@ def _run_diamond_blastp_one(query_fasta, db_entry, evalue, workdir, threads=None
             hits_by_query[qseqid].append({
                 "hit_acc": _parse_sseqid(sseqid),
                 "hit_os": _parse_species(stitle),
+                # full UniProt description, as EBI's BLAST JSON supplies it; carries GN=
+                "hit_desc": stitle,
                 "source_db": db_entry["name"],
                 "hit_hsps": [{
                     "hsp_expect": ev,

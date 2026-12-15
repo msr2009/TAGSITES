@@ -13,9 +13,9 @@
 
 	"default_tasks": [
 		{ "label": "BROAD", "type": "blast",
-			"args": { "taxid": "", "evalue": "1e-10", "max_hits": "100", "db": "uniprotkb_swissprot" } },
+			"args": { "taxid": "", "evalue": "1.0", "min_bits_per_res": "0.3", "max_hits": "100", "db": "uniprotkb_swissprot" } },
 		{ "label": "NARROW", "type": "blast", "requires_organism": true, "taxid_from_rank": "order",
-			"args": { "evalue": "1e-50", "max_hits": "100", "db": "uniprotkb", "length": "0" } },
+			"args": { "evalue": "1.0", "min_bits_per_res": "0.3", "max_hits": "100", "db": "uniprotkb", "length": "0" } },
 		{ "label": "AF2",     "type": "plddt",         "args": { "existing_AF2": 1 } },
 		{ "label": "MODS",    "type": "modifications", "args": {} },
 		{ "label": "DOMAINS", "type": "domains",       "args": {} },
@@ -61,12 +61,12 @@
 			"params": {
 				"taxid":           { "default": "",          "tooltip": "UniProt taxonomic ID(s) to restrict the BLAST search (comma-separated list, e.g. 6239 for C. elegans). Leave blank to search all species." },
 				"taxid_file":      { "default": "",          "tooltip": "File containing one taxid per line — alternative to entering them manually" },
-				"evalue":          { "default": "1e-10",     "choices": ["", "1e-200", "1e-100", "1e-50", "1e-10", "1e-5", "1e-1", "1.0"], "tooltip": "E-value threshold: only BLAST hits better than this cutoff are kept" },
+				"evalue":          { "default": "1.0",       "choices": ["", "1e-200", "1e-100", "1e-50", "1e-10", "1e-5", "1e-1", "1.0", "10", "100", "1000"], "tooltip": "E-value threshold: only BLAST hits better than this cutoff are kept. An e-value depends on query length and database size, so a tight value silently returns nothing for a short protein (at 1e-50, two thirds of proteins under 100 aa return no hits at all). Prefer leaving this loose and setting min_bits_per_res, which does not have that bias. EBI accepts up to 1000" },
 				"max_hits":        { "default": "",          "tooltip": "Maximum number of BLAST hits to retrieve (default 100)" },
 				"db":              { "default": "uniprotkb", "choices": ["uniprotkb", "uniprotkb_swissprot", "uniprotkb_trembl"], "tooltip": "UniProt database to search: uniprotkb (all), swissprot (human-curated, smaller), trembl (computationally annotated, largest)" },
 				"length":          { "default": "",          "tooltip": "Minimum hit length as a fraction of your query length — filters out partial matches (0 = no filter)" },
 				"min_perfect_len": { "default": "40",        "tooltip": "BLAST-fallback isoform detection only: minimum consecutive perfect-match run required to count a hit as an isoform of the query" },
-				"min_bits_per_res": { "default": "",         "choices": ["", "0.3", "0.4", "0.5", "0.6", "0.8", "1.0"], "tooltip": "Minimum bit score per aligned residue (blank = off), applied on top of the e-value. A bit score carries no database-size term and dividing by aligned length removes the query-length term, so one value means the same stringency for a 60-residue protein as a 2000-residue one — unlike an e-value, which a short query cannot reach at any identity. Measured reference points: a near-identical sequence (94% id) scores 1.9, C. elegans cat-1 against its mammalian VMAT orthologs (50% id) 0.89. Values above 1.0 discard genuine cross-phylum orthologs. To use this as the real threshold, loosen the e-value so it no longer binds." }
+				"min_bits_per_res": { "default": "0.3",      "choices": ["", "0.2", "0.3", "0.4", "0.5", "0.6", "0.8", "1.0"], "tooltip": "Minimum bit score per aligned residue (blank = off), applied on top of the e-value. A bit score carries no database-size term and dividing by aligned length removes the query-length term, so one value means the same stringency for a 60-residue protein as a 2000-residue one — unlike an e-value, which a short query cannot reach at any identity. Calibrated against Alliance of Genome Resources orthology (921 curated worm orthologs fetched from UniProt and scored): their bits/residue is median 0.60, p25 0.49, p75 0.87. The share of curated orthologs a threshold discards is 2.8% at 0.2, 6.1% at 0.3, 14.3% at 0.4, 26.3% at 0.5 and 50.4% at 0.6, so the default is 0.3 and anything above 0.5 is destructive. For scale, a near-identical sequence (94% id) scores 1.9 and 0.3 corresponds to roughly 27% identity. To use this as the real threshold, keep the e-value loose so it no longer binds." }
 			}
 		},
 
