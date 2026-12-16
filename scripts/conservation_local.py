@@ -171,7 +171,13 @@ def _run_diamond_blastp_one(query_fasta, db_entry, evalue, workdir, threads=None
     fields = ["qseqid", "sseqid", "stitle", "pident", "evalue", "qstart", "qend",
               "sstart", "send", "bitscore", "length", "full_sseq"]
     max_target_seqs = db_entry.get("max_target_seqs", 50)
-    db_evalue = db_entry.get("evalue", evalue)
+    # whichever is looser: the per-database floor bounds cost, but it must not silently
+    # override a task that asked for a looser search. The default tasks now search at
+    # e-value 1.0 and filter on min_bits_per_res instead, and taking the database value
+    # unconditionally would have truncated the hit list at 1e-10 before that filter ran,
+    # leaving the remote backend (which sends the task's value to EBI) the only one
+    # honouring the setting.
+    db_evalue = max(float(db_entry.get("evalue", evalue)), float(evalue))
     sensitivity = db_entry.get("sensitivity", _DEFAULT_SENSITIVITY)
     cmd = [
         "diamond", "blastp",
