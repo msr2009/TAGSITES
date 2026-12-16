@@ -97,10 +97,11 @@ no global keys copied per-task.
     "WORM_blast": {
       "type": "blast",
       "args": {
-        "taxid":    "6239",
-        "evalue":   "1e-10",
-        "max_hits": "100",
-        "output":   "data/my-gene/my-gene.WORM_blast.jsd"
+        "taxid":            "6239",
+        "evalue":           "1.0",
+        "min_bits_per_res": "0.3",
+        "max_hits":         "100",
+        "output":           "data/my-gene/my-gene.WORM_blast.jsd"
       }
     },
     "HUMAN_plddt": {
@@ -154,7 +155,7 @@ the Setup tab's "Load preset" button.
 
 ```json
 {
-  "WORM_blast": { "type": "blast", "args": { "taxid": "6239", "evalue": "1e-10", ... } }
+  "WORM_blast": { "type": "blast", "args": { "taxid": "6239", "evalue": "1.0", ... } }
 }
 ```
 
@@ -184,7 +185,11 @@ The Setup form, progress display, CLI arg-string builder, and results plotting
 all read this block — no other config files need changing. A `range` task also adds one
 `sources` entry per source key its script writes (label, colour, groups); without one its
 rows load but are not drawn. A script may write `{output}.meta.json` with `"tool"` and
-`"version"` to show its version in hover and legends.
+`"version"` to show its version in hover and legends. Beyond the version, the sidecar is
+where a task records how its output was produced: the conservation task writes `backend`,
+`db`, `evalue`, `min_bits_per_res`, `max_hits`, `n_species` and `n_rows`, so a track's
+search depth can be told apart from another run's (`proteome_export` writes the same keys
+for a database-exported track, whose alignment is shallower than a live run's).
 
 ### Step 2 — add the analysis script to `scripts/`
 
