@@ -189,7 +189,9 @@ rows load but are not drawn. A script may write `{output}.meta.json` with `"tool
 where a task records how its output was produced: the conservation task writes `backend`,
 `db`, `evalue`, `min_bits_per_res`, `max_hits`, `n_species` and `n_rows`, so a track's
 search depth can be told apart from another run's (`proteome_export` writes the same keys
-for a database-exported track, whose alignment is shallower than a live run's).
+for a database-exported track, whose alignment is shallower than a live run's). A task
+recording `n_species` has it shown in the track's label as `(n=N)` — plot row, legend and
+Color-by alike, since all three read `track_display_names`.
 
 ### Step 2 — add the analysis script to `scripts/`
 

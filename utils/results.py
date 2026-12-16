@@ -511,6 +511,25 @@ def source_tool_info(source, versions=None):
     return info
 
 
+def _sidecar_depth(output_path):
+    """Species count a task's .meta.json recorded, or None.
+
+    Only the conservation task writes n_species. It is worth showing because the same
+    track can be built at very different depths — a database-exported run carries the
+    batch's max_hits (20 species), a live run the app's (100) — and nothing else on the
+    plot distinguishes them.
+    """
+    meta_path = f"{output_path}.meta.json"
+    if not output_path or not os.path.exists(meta_path):
+        return None
+    try:
+        with open(meta_path) as f:
+            n = json.load(f).get("n_species")
+        return int(n) if n else None
+    except (OSError, ValueError, TypeError):
+        return None
+
+
 def track_display_names(j):
     """Map each continuous-track column of a run JSON to one label shared by plot, Color-by and legend."""
     names = {}
@@ -523,9 +542,12 @@ def track_display_names(j):
             scope = "Swiss-Prot"
         else:
             scope = v.get("scope_name") or job
+        # how deep the search went, for a task that records it (conservation only)
+        depth = _sidecar_depth(args.get("output", ""))
         # label templates live in task_definitions.json (track_labels, fixed_tracks)
         for suffix, template in track_labels(analysis).items():
-            names[task + suffix] = template.format(scope=scope, job=job)
+            label = template.format(scope=scope, job=job)
+            names[task + suffix] = f"{label} (n={depth})" if depth else label
         names.update(fixed_tracks(analysis))
     # two tracks that resolve to one label (e.g. two pLDDT jobs) keep their job name apart
     counts = {}
