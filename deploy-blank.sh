@@ -124,6 +124,17 @@ EXCLUDES=(
   -x 'scripts/dpy-5.guides'
   -x 'scripts/tmp*'
   -x 'scripts/distributions/'
+  -x 'scripts/export_tag_site_table.py'
+  -x 'scripts/terminal_tag_choice.py'
+
+  # ── Local-only files; gitignored, but .gitignore is not read by rsconnect ──
+  -x 'batch.config.remote.json'
+  -x '_genewise.rc.fa'
+  -x 'deeptmhmm_stress_results.json'
+  -x 'hat3.seed'
+  -x 'pre'
+  -x 'docs/ANNOTATE_INTERNAL_TAGS.md'
+  -x 'docs/SUGGESTED_SITES_REVISION.md'
 )
 
 # ── Arguments ───────────────────────────────────────────────────────────────

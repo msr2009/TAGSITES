@@ -100,3 +100,19 @@ docs/drive/
 docs/DEEPTMHMM2_RECOMPUTE_PLAN.md
 docs/DEEPTMHMM2_GPU_RUNBOOK.md
 batch.config.worm_linux.json
+
+batch.config.remote.json
+
+# local run debris
+_genewise.rc.fa
+deeptmhmm_stress_results.json
+hat3.seed
+pre
+
+# local analysis scripts (not app code)
+scripts/export_tag_site_table.py
+scripts/terminal_tag_choice.py
+
+# local design notes
+docs/ANNOTATE_INTERNAL_TAGS.md
+docs/SUGGESTED_SITES_REVISION.md
