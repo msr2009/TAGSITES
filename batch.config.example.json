@@ -27,20 +27,21 @@
     }
   },
   "conservation_local": {
-    "_comment": "scripts/conservation_local.py's DIAMOND search targets, each an independent database with its own search params (see scripts/reference_data.py's fetch_swissprot()/fetch_rhabditida_trembl()). Inert unless backends.conservation is set to \"local\". threads = DIAMOND --threads (also bounds batch_run.max_workers' MAFFT/JSD phase to 16 busy threads); chunk_size = queries per batched DIAMOND call in scripts/conservation_presearch.py; render_alignment_pdf = write the alignment PDF (true for the app; batch runs set false and can render it later from the .aln). Every search runs with --ultra-sensitive (DIAMOND's closest approximation to real BLASTP sensitivity) unless a database entry overrides \"sensitivity\".",
+    "_comment": "scripts/conservation_local.py's DIAMOND search targets, each an independent database with its own search params (see scripts/reference_data.py's fetch_swissprot()/fetch_rhabditida_trembl()). Inert unless backends.conservation is set to \"local\". threads = DIAMOND --threads (also bounds batch_run.max_workers' MAFFT/JSD phase to 16 busy threads); chunk_size = queries per batched DIAMOND call in scripts/conservation_presearch.py; search_evalue = the e-value that batched call searches at (default 1.0, matching task_definitions.json's default_tasks, which filter on min_bits_per_res instead of on an e-value) — a database's own \"evalue\" is only a floor, so the looser of the two is used; render_alignment_pdf = write the alignment PDF (true for the app; batch runs set false and can render it later from the .aln). Every search runs with --ultra-sensitive (DIAMOND's closest approximation to real BLASTP sensitivity) unless a database entry overrides \"sensitivity\".",
     "search_databases": [
       {
         "name": "swissprot",
         "evalue": 1e-10,
-        "max_target_seqs": 50
+        "max_target_seqs": 100
       },
       {
         "name": "rhabditida_trembl",
         "evalue": 1e-05,
-        "max_target_seqs": 100
+        "max_target_seqs": 250
       }
     ],
     "threads": 4,
+    "search_evalue": 1.0,
     "chunk_size": 2000,
     "render_alignment_pdf": true
   },

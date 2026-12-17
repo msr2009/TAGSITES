@@ -75,7 +75,7 @@ _STITLE_OS_RE = re.compile(r"OS=(.*?)\s+OX=")
 # default search-database list when batch.config.json has no conservation_local
 # key at all — keeps an unconfigured setup working (Swiss-Prot only) rather
 # than erroring outright
-_DEFAULT_SEARCH_DATABASES = [{"name": "swissprot", "evalue": 1e-10, "max_target_seqs": 50}]
+_DEFAULT_SEARCH_DATABASES = [{"name": "swissprot", "evalue": 1e-10, "max_target_seqs": 100}]
 
 _DEFAULT_SENSITIVITY = "ultra-sensitive"
 

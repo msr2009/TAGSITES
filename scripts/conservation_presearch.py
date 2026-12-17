@@ -10,9 +10,17 @@ reads that cache instead of searching, so MAFFT + JSD scoring run per protein as
 usual. Hits are identical to a single-query search (verified for snb-1 against
 batches of 1, 50 and 500 queries).
 
-Same databases, e-values, max-target-seqs and sensitivity as conservation_local
+Same databases, max-target-seqs and sensitivity as conservation_local
 (batch.config.json's conservation_local.search_databases). Knobs, also in
-conservation_local: threads (DIAMOND --threads) and chunk_size (queries per call).
+conservation_local: threads (DIAMOND --threads), chunk_size (queries per call)
+and search_evalue.
+
+The cache holds RAW hits, which every task then filters for itself, so it is
+searched at the loosest e-value any task would ask for — search_evalue, default
+1.0, matching task_definitions.json's default_tasks. Those tasks filter on
+min_bits_per_res 0.3 rather than on an e-value, since an e-value carries the query
+length and a short protein cannot reach a tight one at any identity. A database's
+own configured e-value acts only as a floor: the looser of the two is used.
 
 Usage
 -----
@@ -20,6 +28,7 @@ Usage
     python scripts/conservation_presearch.py --fasta seqs.fa    # a FASTA instead
     python scripts/conservation_presearch.py --limit 500        # benchmark
     python scripts/conservation_presearch.py --threads 16 --chunk-size 2000
+    python scripts/conservation_presearch.py --evalue 10        # looser than the default
 """
 
 import gzip
@@ -43,6 +52,9 @@ from conservation_local import (
 )
 
 DEFAULT_CHUNK_SIZE = 2000
+# task_definitions.json's default_tasks search at 1.0 and filter on min_bits_per_res
+# instead; the cache must be searched at least that loosely to serve them
+DEFAULT_SEARCH_EVALUE = 1.0
 
 
 def read_fasta_records(path):
@@ -93,11 +105,15 @@ def append_meta_run(cache_dir, run):
     meta_path.write_text(json.dumps(meta, indent=2))
 
 
-def run_presearch(records, threads=None, chunk_size=None):
+def run_presearch(records, threads=None, chunk_size=None, evalue=None):
     """Search every not-yet-cached unique sequence in records; return counts."""
     local_cfg = _local_config()
     threads = threads or local_cfg.get("threads")
     chunk_size = chunk_size or local_cfg.get("chunk_size") or DEFAULT_CHUNK_SIZE
+    # the cache holds RAW hits for every task to filter later, so it is searched at the
+    # loosest e-value any task would ask for — the shipped default_tasks value, 1.0.
+    # _run_diamond_blastp_one() takes the looser of this and each database's own floor.
+    evalue = float(evalue or local_cfg.get("search_evalue") or DEFAULT_SEARCH_EVALUE)
     db_entries = _load_search_databases()
 
     cache_dir = hits_cache_dir()
@@ -118,7 +134,8 @@ def run_presearch(records, threads=None, chunk_size=None):
     todo = sorted(unique.items(), key=lambda kv: len(kv[1]))
     print(
         f"[conservation_presearch] {len(records)} sequences, {len(unique)} not yet cached, "
-        f"{len(db_entries)} databases, threads={threads or 'default'}, chunk={chunk_size}"
+        f"{len(db_entries)} databases, evalue={evalue}, "
+        f"threads={threads or 'default'}, chunk={chunk_size}"
     )
     if not todo:
         print("[conservation_presearch] nothing to do")
@@ -128,6 +145,14 @@ def run_presearch(records, threads=None, chunk_size=None):
         "host": platform.node(),
         "started": datetime.now().isoformat(timespec="seconds"),
         "databases": [{k: v for k, v in e.items() if k != "path"} for e in db_entries],
+        # the requested value, and what each database was actually searched at: a
+        # database's configured e-value is a floor, so the effective value is the
+        # looser of the two and is the only one that describes the cached hits
+        "search_evalue": evalue,
+        "effective_evalue": {
+            e["name"]: max(float(e.get("evalue", evalue)), evalue) for e in db_entries
+        },
+        "max_target_seqs": {e["name"]: e.get("max_target_seqs", 50) for e in db_entries},
         "threads": threads,
         "chunk_size": chunk_size,
     }
@@ -141,7 +166,7 @@ def run_presearch(records, threads=None, chunk_size=None):
                 query_fasta = Path(tmpdir) / "queries.fa"
                 query_fasta.write_text("".join(f">{key}\n{seq}\n" for key, seq in chunk))
                 by_query = _run_diamond_blastp_by_query(
-                    query_fasta, db_entries, None, tmpdir, threads
+                    query_fasta, db_entries, evalue, tmpdir, threads
                 )
             # every query id is present in by_query, an empty list meaning "no hits"
             for key, _seq in chunk:
@@ -193,6 +218,14 @@ if __name__ == "__main__":
         default=None,
         help="queries per DIAMOND call (default: conservation_local.chunk_size)",
     )
+    parser.add_argument(
+        "--evalue",
+        type=float,
+        default=None,
+        help="DIAMOND --evalue for the cached search; a database's own e-value is a "
+        f"floor, so the looser wins (default: conservation_local.search_evalue, "
+        f"else {DEFAULT_SEARCH_EVALUE})",
+    )
     args = parser.parse_args()
 
     if args.fasta:
@@ -200,4 +233,5 @@ if __name__ == "__main__":
         recs = recs[: args.limit] if args.limit else recs
     else:
         recs = local_store_records(args.limit)
-    run_presearch(recs, threads=args.threads, chunk_size=args.chunk_size)
+    run_presearch(recs, threads=args.threads, chunk_size=args.chunk_size,
+                  evalue=args.evalue)

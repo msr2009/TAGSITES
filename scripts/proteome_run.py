@@ -126,8 +126,12 @@ def build_tasks_for_protein(accession, seq, working_dir, run_name, task_types,
     if "blast" in task_types:
         out = f"{working_dir}/{run_name}_conservation.jsd"
         tasks.append({"id": "blast", "analysis": "blast", "output": out,
-                      "args": {**common, "output": out, "evalue": "1e-10",
-                               "max_hits": "20", "db": "uniprotkb"}})
+                      # the shipped default_tasks values: a loose e-value with the
+                      # bit-score floor doing the filtering, so a short protein is not
+                      # starved of orthologs by the query-length term in E
+                      "args": {**common, "output": out, "evalue": "1.0",
+                               "min_bits_per_res": "0.3", "max_hits": "100",
+                               "db": "uniprotkb"}})
 
     if include_reagents or "reagents" in task_types:
         # genomic_fasta only needs to be non-empty to trigger the genewise
