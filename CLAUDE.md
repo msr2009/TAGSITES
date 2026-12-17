@@ -459,17 +459,36 @@ evidence behind this tradeoff.
 ```bash
 ./deploy.sh              # deploy (updates the existing app in place)
 ./deploy.sh --manifest   # dry run: list what would be bundled, upload nothing
+./deploy.sh --force      # deploy even with uncommitted changes in bundled files
 ```
 
 `deploy.sh` is gitignored (it holds the shinyapps.io account and app id); create it with
 `cp deploy-blank.sh deploy.sh` and fill in the values its header lists. Keep the `-x`
-exclusions of the two files in sync.
+exclusions of the two files in sync — in fact everything from `EXCLUDES=(` onward is
+identical in both, and should stay that way.
 
 **Always deploy via `deploy.sh`, never a bare `rsconnect deploy`.** `.rscignore` is an
 R-only feature that rsconnect-python does not read, so every exclusion lives as a
 `-x` flag in that script. A bare deploy bundles ~10 GB (`data/` is 9.7 GB and
-`webservice-clients/` another 188 MB); `deploy.sh` brings it to 181 files / 3.8 MB.
+`webservice-clients/` another 188 MB); `deploy.sh` brings it to 260 files / 5.0 MB.
 `requirements.txt` is the dependency manifest — `environment.yml` is excluded.
+
+**The bundle is built from the working tree, not from HEAD**, so uncommitted edits go
+live. The script intersects `git status` with the manifest — the exact bundle file
+list — prints any deployed file that differs from the last commit, and stops; `--force`
+proceeds anyway. A modified file that `-x` excludes is correctly not reported.
+
+**The deploy stages the tree to local disk first** (`rsync` to a `mktemp -d`, removed on
+exit). rsconnect enumerates every file under the source directory and applies `-x` only
+afterwards, so deploying straight from this tree walks ~642k files — and over SMB that
+was ~10 minutes of stat calls to build a 5 MB bundle, versus ~13 s staged. The
+`STAGE_EXCLUDES` list is deliberately coarse and drops only the heavy directories;
+`EXCLUDES` still decides what actually ships, so there is no second list to keep in
+sync. A directory named in `STAGE_EXCLUDES` must also appear in `EXCLUDES`, never the
+other way round.
+
+Remote image build (shinyapps.io running `pip install`) takes ~10–12 min and is
+unaffected by any of this — it dominates total deploy time.
 
 Note rsconnect only ignores `__pycache__/` at the top level, so nested ones need
 `-x '**/*.pyc'`; the `**/__pycache__/` form silently fails to match.
