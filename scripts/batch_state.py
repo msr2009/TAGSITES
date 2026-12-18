@@ -99,6 +99,10 @@ def reagent_sets(settings):
     marked sites can yield, say, an attB ssODN and an attL::tag::attR amplicon at once. A
     batch written before sets existed carries the single repair_type / arm_length / inserts
     keys, which read here as one set.
+
+    An amplicon set may also carry `primers`: {insert name: {"fwd", "rev", "max_mismatch"}},
+    the user's own PCR primers for that tag template. An insert without a complete pair is
+    auto-designed as before, so a batch that names none behaves exactly as it always did.
     """
     sets = settings.get("reagent_sets") or [
         {"label": "", "repair_type": settings.get("repair_type", "ha"),
@@ -111,6 +115,9 @@ def reagent_sets(settings):
         s["repair_type"] = s.get("repair_type") or "ha"
         s["inserts"] = list(s.get("inserts") or [])
         s["custom_insert"] = s.get("custom_insert") or ""
+        # supplied primers belong to the amplicon template only; drop any left behind by a
+        # set whose repair type was changed afterwards, so they cannot be applied silently
+        s["primers"] = dict(s.get("primers") or {}) if s["repair_type"] == "amplicon" else {}
         out.append(s)
     return out
 

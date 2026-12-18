@@ -36,19 +36,23 @@ COMBINED = ("_homology-arms.tsv", "_guides.tsv", "_oligos.tsv", "_saptrap-oligos
 
 
 def protein_inserts(protein, rset, tags):
-    """[(tag label, DNA)] for a protein: its own list insert, else the reagent set's."""
+    """[(tag label, DNA, insert name)] for a protein: its own list insert, else the set's.
+
+    The insert name is the key the set's supplied primers are stored under, which is not
+    the tag label: two custom inserts both label as "custom".
+    """
     names = [protein["insert"]] if protein.get("insert") else list(rset.get("inserts") or [])
     custom = rset.get("custom_insert", "")
     out = []
     for name in names:
         # a tags.tsv name, the batch's custom insert, or raw DNA from the list column
         if name in tags:
-            out.append((RB.tag_label(name), tags[name].upper()))
+            out.append((RB.tag_label(name), tags[name].upper(), name))
         elif name == "Custom":
-            out.append(("custom", custom.strip().upper()))
+            out.append(("custom", custom.strip().upper(), name))
         else:
-            out.append(("custom", name.strip().upper()))
-    return out or [("none", "")]
+            out.append(("custom", name.strip().upper(), name))
+    return out or [("none", "", "")]
 
 
 def protein_rows(protein):
@@ -91,15 +95,18 @@ def protein_files(protein, settings, tags):
         arm_len = int(rset.get("arm_length") or RB.ARM_DEFAULTS.get(repair, 500))
         inserts = protein_inserts(protein, rset, tags)
         files = []
-        for tag, dna in inserts:
+        for tag, dna, name in inserts:
+            # the set's own primers for this insert, when it has a complete pair
+            set_opts = RB.supplied_primer_opts(opts, (rset.get("primers") or {}).get(name),
+                                               arm_len)
             rows = RB.select_rows(df, selection, arm_len, repair,
                                   opts.get("saptrap_tolerance", 0.2))
             files += RB.build_files(rows, RB.batch_names(prefix, tag, ranks), repair, dna, tag,
-                                    arm_len, settings.get("options"), genotyping=geno, df=df,
+                                    arm_len, set_opts, genotyping=geno, df=df,
                                     region_fa=paths["region_fa"], genewise=paths["genewise"])
         # one set keeps the flat layout; several are kept apart by folder and file name
         per_set.append((BS.set_label(rset) if len(rsets) > 1 else "", files))
-        used.append({"inserts": [t for t, _ in inserts], "repair": repair, "arm": arm_len})
+        used.append({"inserts": [t for t, _, _ in inserts], "repair": repair, "arm": arm_len})
     status, message = _model_check(paths["tsv"])
     site_labels = []
     for r in sites:

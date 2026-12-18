@@ -45,6 +45,7 @@ import reagent_bundle as RB
 from modules.json_card import json_upload_card as _json_upload_card
 from modules.setup_server import _off_loop
 from modules.setup_ui import label_with_tip
+from modules.ui_helpers import primer_report_ui
 from utils.results import load_isoforms_from_json, load_run_metadata
 from utils.tag_filters import position_isoform_labels, describe_position_isoforms
 
@@ -992,48 +993,7 @@ def reagents_server(input, output, session, shared_json, shared_sites):
     @render.ui
     def pcr_binding_report():
         """Per-primer length arithmetic and template-binding verdict."""
-        opts = _bundle_opts()
-        insert = _insert_seq()
-        if not (opts["pcr_fwd_primer"] or opts["pcr_rev_primer"]):
-            return ui.div("Enter both primers to check them against the template.",
-                          class_="section-hint")
-        verdicts = RB.primer_verdicts(insert, opts) if insert else None
-        rows = []
-        for side, label in (("fwd", "Forward"), ("rev", "Reverse")):
-            primer = strip_phos(opts["pcr_{}_primer".format(side)])
-            if not primer:
-                rows.append(ui.div("✖ {} primer: no sequence entered.".format(label),
-                                   class_="ts-error"))
-                continue
-            if verdicts is None:
-                continue
-            verdict = verdicts[side]
-            if not verdict["found"]:
-                rows.append(ui.div("✖ {}: {}.".format(label, verdict["reason"]),
-                                   class_="ts-error"))
-                continue
-            where = "binds template {}–{} ({} strand), {} mismatch{}, Tm {:.1f} °C".format(
-                verdict["start"] + 1, verdict["end"], verdict["strand"],
-                verdict["mismatches"], "" if verdict["mismatches"] == 1 else "es",
-                verdict["tm"])
-            rows.append(ui.div(
-                "{} {}: {}.".format("✔" if verdict["acceptable"] else "✖", label, where),
-                class_="section-hint" if verdict["acceptable"] else "ts-err"))
-            if not verdict["acceptable"]:
-                rows.append(ui.div("   {}.".format(verdict["reason"]), class_="ts-error"))
-            if verdict["unmatched_5p"]:
-                rows.append(ui.div(
-                    "   {} nt 5′ tail not in the template (overhang).".format(
-                        verdict["unmatched_5p"]), class_="section-hint"))
-            if verdict["omitted_bases"]:
-                rows.append(ui.div(
-                    "⚠ {} primer binds {} nt inside the template — the amplicon omits "
-                    "those tag bases.".format(label, verdict["omitted_bases"]),
-                    class_="ts-warn"))
-        if insert is None or not insert:
-            rows.append(ui.div("⚠ No template to check against — set the insert sequence.",
-                               class_="ts-warn"))
-        return ui.div(*rows)
+        return ui.div(*primer_report_ui(RB.primer_report(_insert_seq(), _bundle_opts())))
 
     @render.ui
     def ssodn_len_warning():

@@ -22,9 +22,23 @@ import reagent_bundle as RB  # noqa: E402
 
 from modules.batch_setup_ui import _inline  # noqa: E402
 from modules.setup_server import _off_loop  # noqa: E402
-from modules.ui_helpers import compact_file_input  # noqa: E402
+from modules.ui_helpers import compact_file_input, primer_report_ui  # noqa: E402
 
 _TAGS = RB.load_tag_table()
+
+
+def _slug(name):
+    """An insert name as an input-id fragment ('attL::mStayGold::attR' -> 'attL_mStayGold_attR')."""
+    return "".join(c if c.isalnum() else "_" for c in str(name))
+
+
+def _insert_dna(card, name):
+    """The DNA of one of a card's inserts: library tag, the card's custom field, or raw DNA."""
+    if name in _TAGS:
+        return _TAGS[name].upper()
+    if name == "Custom":
+        return (card.get("custom_insert") or "").strip().upper()
+    return str(name).strip().upper()
 
 
 def _entry_note(e):
@@ -111,7 +125,7 @@ def batch_setup_server(input, output, session, bstate):
         return {"id": counter["n"], "label": "", "repair_type": "ssodn",
                 "arm_length": RB.ARM_DEFAULTS.get("ssodn", 45),
                 "inserts": ["FLAG"] if "FLAG" in _TAGS else list(_TAGS)[:1],
-                "custom_insert": ""}
+                "custom_insert": "", "primers": {}}
 
     def _as_card(rset):
         """A saved reagent set as a card."""
@@ -120,7 +134,8 @@ def batch_setup_server(input, output, session, bstate):
         return {"id": counter["n"], "label": rset.get("label") or "", "repair_type": repair,
                 "arm_length": int(rset.get("arm_length") or RB.ARM_DEFAULTS.get(repair, 500)),
                 "inserts": list(rset.get("inserts") or []),
-                "custom_insert": rset.get("custom_insert") or ""}
+                "custom_insert": rset.get("custom_insert") or "",
+                "primers": dict(rset.get("primers") or {})}
 
     cards = reactive.Value([_new_card()])
 
@@ -130,6 +145,9 @@ def batch_setup_server(input, output, session, bstate):
         with reactive.isolate():
             for c in cards.get():
                 c, i = dict(c), c["id"]
+                # the primer inputs that exist are the ones drawn for the inserts this card
+                # was last rendered with, so they are read before `inserts` is overwritten
+                c["primers"] = _read_primers(c)
                 for key, stem in (("label", "rs_label"), ("repair_type", "rs_repair"),
                                   ("arm_length", "rs_arm"), ("custom_insert", "rs_custom"),
                                   ("inserts", "rs_inserts")):
@@ -141,6 +159,37 @@ def batch_setup_server(input, output, session, bstate):
                         c[key] = list(v) if key == "inserts" else v
                 out.append(c)
         return out
+
+    def _read_primers(card, live=False):
+        """{insert name: {"fwd", "rev"}} read back from one card's primer inputs.
+
+        A name whose inputs are not on screen (another repair type, an insert added since
+        the last redraw) keeps whatever the card already held, so switching away and back
+        never loses typing. live=True reads reactively, for the report that updates as the
+        user types; the default isolates, for snapshots.
+        """
+        i = card["id"]
+        out = dict(card.get("primers") or {})
+        for name in list(card.get("inserts") or []):
+            entry = dict(out.get(name) or {})
+            for side in ("fwd", "rev"):
+                iid = "rs_p{}_{}_{}".format(side, i, _slug(name))
+                try:
+                    v = input[iid]() if live else _isolated(iid)
+                except Exception:
+                    continue
+                if v is not None:
+                    entry[side] = str(v).strip().upper()
+            if entry.get("fwd") or entry.get("rev"):
+                out[name] = entry
+            else:
+                out.pop(name, None)
+        return out
+
+    def _isolated(iid):
+        """One input's value, read without taking a reactive dependency."""
+        with reactive.isolate():
+            return input[iid]()
 
     def _card_ui(c, n, removable):
         """One reagent-set card: name, repair template, arm length, inserts."""
@@ -170,7 +219,79 @@ def batch_setup_server(input, output, session, bstate):
         if "Custom" in (c.get("inserts") or []):
             body.append(ui.input_text("rs_custom_{}".format(i), "Custom insert DNA",
                                       value=c.get("custom_insert", ""), width="100%"))
+        if c.get("repair_type") == "amplicon":
+            body.append(_primer_block(c))
         return ui.div(*body, class_="ts-set-card")
+
+    def _primer_block(c):
+        """Supplied PCR primers for an amplicon set: one pair per insert, plus its verdict.
+
+        Left blank, the binding regions are designed from the template as before. They are
+        offered because an anchored auto-design cannot always win — the attL/attR ends are
+        82% GC, so every candidate of 18 nt or more is above the Tm ceiling and the
+        fallback emits a 17-mer that amplifies poorly.
+        """
+        i = c["id"]
+        rows = []
+        for name in list(c.get("inserts") or []):
+            entry = (c.get("primers") or {}).get(name) or {}
+            rows.append(ui.div(name, class_="ts-primer-insert"))
+            for side, label in (("fwd", "Forward"), ("rev", "Reverse")):
+                rows += [
+                    ui.div(label, class_="pcr-row-label"),
+                    ui.input_text("rs_p{}_{}_{}".format(side, i, _slug(name)), None,
+                                  value=entry.get(side, ""),
+                                  placeholder="anneals to the {} strand — blank to design "
+                                              "it".format("top" if side == "fwd" else "bottom")),
+                ]
+        if not rows:
+            return ui.div("Choose an insert to enter its primers.", class_="section-hint")
+        return ui.div(
+            ui.div("PCR primers (optional — both of a pair, or neither)",
+                   class_="ts-primer-title"),
+            ui.div(*rows, class_="ts-primer-grid"),
+            class_="ts-primer-block",
+        )
+
+    def _primer_checks(card, live=False):
+        """[(insert name, [(level, text)], blocking)] for one amplicon card's primers.
+
+        blocking is True when a pair was entered that cannot be used — a half-entered pair
+        or one that does not anneal to that insert's template. An insert left blank yields
+        no entry at all, since designing its primers is the default.
+        """
+        if (card.get("repair_type") or "") != "amplicon":
+            return []
+        primers = _read_primers(card, live=live)
+        arm = int(card.get("arm_length") or RB.ARM_DEFAULTS.get("amplicon", 35))
+        out = []
+        for name in list(card.get("inserts") or []):
+            entry = primers.get(name) or {}
+            if not (entry.get("fwd") or entry.get("rev")):
+                continue
+            dna = _insert_dna(card, name)
+            if not (entry.get("fwd") and entry.get("rev")):
+                missing = "forward" if not entry.get("fwd") else "reverse"
+                out.append((name, [("error", "✖ The {} primer is missing — enter both of a "
+                                             "pair, or neither.".format(missing))], True))
+                continue
+            opts = RB.supplied_primer_opts(None, entry, arm)
+            lines = RB.primer_report(dna, opts)
+            blocking = bool(RB.amplicon_errors("amplicon", dna, opts)) or not dna
+            out.append((name, lines, blocking))
+        return out
+
+    @render.ui
+    def primer_reports():
+        """Live binding verdicts for every supplied primer pair, across all sets."""
+        blocks = []
+        for n, c in enumerate(cards.get()):
+            for name, lines, _ in _primer_checks(c, live=True):
+                blocks.append(ui.div(
+                    ui.div("Set {} · {}".format(n + 1, name), class_="ts-primer-verdict-head"),
+                    *primer_report_ui(lines),
+                    class_="ts-primer-verdict"))
+        return ui.div(*blocks)
 
     @render.ui
     def reagent_cards():
@@ -227,13 +348,16 @@ def batch_setup_server(input, output, session, bstate):
 
     @reactive.effect
     def _inserts_changed():
-        """Redraw a card when Custom joins or leaves its inserts (that field is conditional)."""
+        """Redraw a card when its conditional fields must follow the insert list: the custom
+        DNA field, and an amplicon set's per-insert primer rows."""
         for c in cards.get():
             try:
                 sel = list(input["rs_inserts_{}".format(c["id"])]() or [])
             except Exception:
                 continue
-            if ("Custom" in sel) != ("Custom" in (c.get("inserts") or [])):
+            had = list(c.get("inserts") or [])
+            if ("Custom" in sel) != ("Custom" in had) or (
+                    c.get("repair_type") == "amplicon" and sel != had):
                 cards.set(_snapshot())
                 seen.clear()
                 return
@@ -241,17 +365,27 @@ def batch_setup_server(input, output, session, bstate):
     def _collect_sets():
         """The cards as reagent sets, or None after reporting what is missing."""
         out = []
-        for c in _snapshot():
+        for n, c in enumerate(_snapshot()):
             inserts = list(c.get("inserts") or [])
             custom = (c.get("custom_insert") or "").strip()
             if "Custom" in inserts and not custom:
                 ui.notification_show("Enter the custom insert DNA.", type="warning")
                 return None
             repair = c.get("repair_type") or "ha"
+            # a supplied pair that cannot be used stops the batch here, where the template
+            # is already known — not at Output, where it would cost a whole review pass
+            bad = [(name, lines) for name, lines, blocking in _primer_checks(c) if blocking]
+            if bad:
+                name, lines = bad[0]
+                reason = next((t for lvl, t in lines if lvl == "error"), "primer check failed")
+                ui.notification_show("Set {} · {}: {}".format(n + 1, name, reason.lstrip("✖ ")),
+                                     type="error", duration=10)
+                return None
             out.append({"label": (c.get("label") or "").strip(), "repair_type": repair,
                         "arm_length": int(c.get("arm_length")
                                           or RB.ARM_DEFAULTS.get(repair, 500)),
-                        "inserts": inserts, "custom_insert": custom})
+                        "inserts": inserts, "custom_insert": custom,
+                        "primers": _read_primers(c) if repair == "amplicon" else {}})
         labels = [BS.set_label(s) for s in out]
         # sets share a folder name when their labels collide, so one would overwrite the other
         if len(out) > 1 and len(set(labels)) != len(labels):

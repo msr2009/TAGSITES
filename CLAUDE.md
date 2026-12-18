@@ -124,7 +124,8 @@ scripts/                # core analysis executables
   batch_state.py              # batch app: {batch}.batch.json (settings, per-protein status,
                               # sites, guides); atomic saves, checkpoints. settings carry one or
                               # more reagent sets (reagent_sets(): a repair type with its own
-                              # inserts and arm length); a pre-sets batch's flat
+                              # inserts and arm length, plus `primers` for an amplicon set —
+                              # the user's own PCR pair per insert); a pre-sets batch's flat
                               # repair_type/inserts/arm_length keys read as a single set
   batch_inputs.py             # batch app: protein list -> database products (gene, accession,
                               # WB id, FASTA), default product per gene, duplicates
@@ -276,6 +277,21 @@ running anything; `scripts/deeptmhmm2_gpu.sh` drives it, with stops after `estim
 **Configuration-driven pipeline**: `task_definitions.json` defines which scripts map to which analyses and their default parameters. Its `sources` block is the only place a range-row source key (`Pfam`, `DeepTMHMM2`, ...) is given a label, colour, panel row, paint priority or group; `track_labels` / `fixed_tracks` name continuous tracks. Scripts write the key, the app never spells out a label, and the version shown in hover / legends comes from the task's `{output}.meta.json` (`tool`, `version`). See docs/DATA_MODEL.md. The `default_tasks` block lists the analyses auto-added to a new session (e.g. a BROAD blast searching all species) — entries can set `requires_organism: true` to be added only once a species is selected, and `taxid_from_rank` (e.g. `"order"`) to auto-fill their `taxid` from that rank in the selected organism's lineage. `config.py` defines available species (with NCBI taxonomy IDs) and which result types are continuous vs. range-based.
 **Shiny reactive state**: analysis parameters are stored in a shared reactive dict (`shared_dict`) passed between modules. `utils/helpers.py:update_shared_dict()` handles updates.
 **Async job submission**: `run_tag_sites_from_json.py` spawns analysis scripts as subprocesses and polls for completion, enabling parallel execution of independent analyses.
+**Amplicon primers are auto-designed, or supplied**: `design_pcr_primers` pins each binding
+region to a template end and lets primer3 pick only its length (Tm target ±8, hairpin / GC
+clamp). When primer3 returns nothing for *either* side, both fall back to
+`_tm_growth_bind_regions`, a loop that grows from 12 nt until Biopython's `Tm_NN` reaches the
+target — no length floor and no hairpin check, which is why a GC-rich template can yield a
+17-mer that amplifies badly (attL::mStayGold::attR: ends 82% GC, every candidate ≥18 nt above
+the 68 °C ceiling, `fwd GGGGTGCCAGGGCGTGC`). The notes column of `_oligos.tsv` records
+`fallback=True` when that happened. Because an anchored design cannot always win, both apps
+take the user's own pair instead: the Reagents tab's amplicon **Advanced** tab, and per insert
+in a batch reagent set (`primers`, applied by `reagent_bundle.supplied_primer_opts`). A
+supplied pair is checked against that template (`check_primer_binding`: 3'-anchored match,
+strand, mismatch budget, ≥15 nt, binding Tm, 5' overhang, tag bases the amplicon omits);
+`reagent_bundle.primer_report` renders the verdict for both apps so they cannot drift. A pair
+that fails blocks — at batch Setup, before the review, and again in `oligos_tsv`.
+
 **Scoring never withholds reagents**: guide and site scores (RS3, isoform/topology
 restrictions, conservation) are display-and-ranking signals only. They must never filter a
 guide or site out of the reagent design UI — annotate instead, so the user always sees every

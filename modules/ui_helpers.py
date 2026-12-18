@@ -81,3 +81,14 @@ def compact_file_input(input_id, label, **kwargs):
         id=wrapper_id,
         class_="compact-file-input",
     )
+
+
+# level -> CSS class for the shared primer-binding report (reagent_bundle.primer_report)
+PRIMER_REPORT_CLASS = {"ok": "section-hint", "hint": "section-hint",
+                       "warn": "ts-warn", "error": "ts-error"}
+
+
+def primer_report_ui(lines):
+    """Render reagent_bundle.primer_report's (level, text) pairs as divs."""
+    return [ui.div(text, class_=PRIMER_REPORT_CLASS.get(level, "section-hint"))
+            for level, text in lines]

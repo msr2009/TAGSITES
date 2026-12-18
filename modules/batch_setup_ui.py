@@ -50,6 +50,29 @@ _BATCH_STYLE = """
     .ts-set-head .shiny-input-container { margin-bottom: 0 !important; flex: 1; min-width: 0; }
     .ts-set-head .btn { line-height: 1; padding: 0.1rem 0.45rem; }
     .ts-set-card .shiny-input-container { margin-bottom: 0.25rem !important; }
+    /* supplied PCR primers: one labelled pair per insert, sequence column fixed at the
+       longest primer worth typing rather than stretching to the card */
+    .ts-primer-block { border-top: 1px dashed #dee2e6; margin-top: 0.35rem;
+                       padding-top: 0.35rem; }
+    .ts-primer-title { font-size: 0.8rem; font-weight: 600; color: #495057;
+                       margin-bottom: 0.2rem; }
+    .ts-primer-grid { display: grid; grid-template-columns: 6rem 25rem;
+                      gap: 0.15rem 0.7rem; align-items: center; justify-content: start; }
+    .ts-primer-grid .ts-primer-insert { grid-column: 1 / -1; font-size: 0.78rem;
+                                        font-weight: 600; color: #343a40;
+                                        margin-top: 0.25rem; }
+    .ts-primer-grid .shiny-input-container { margin-bottom: 0 !important; width: 100%; }
+    .ts-primer-grid input[type="text"] { font-family: ui-monospace, Menlo, monospace;
+                                         font-size: 0.8rem; }
+    .ts-primer-grid .pcr-row-label { font-size: 0.8rem; color: #343a40; }
+    .ts-primer-verdict { max-width: 760px; margin-bottom: 0.3rem; }
+    .ts-primer-verdict-head { font-size: 0.78rem; font-weight: 600; color: #495057; }
+    /* same notice colours as the Reagents tab (modules/reagents_ui.py), which the batch
+       app does not load */
+    .ts-warn { font-size: 0.8rem; color: #856404; background: #fff3cd;
+               border-left: 3px solid #ffc107; padding: 0.25rem 0.5rem; margin: 0.15rem 0; }
+    .ts-error { font-size: 0.8rem; color: #842029; background: #f8d7da;
+                border-left: 3px solid #dc3545; padding: 0.25rem 0.5rem; margin: 0.15rem 0; }
     .ts-repair .form-check-inline { margin-right: 1rem; }
     .ts-repair .form-check-label { font-size: 0.8rem; white-space: nowrap; }
     .ts-db-info { font-size: 0.8rem; color: #343a40; margin: 0 0 0.4rem; }
@@ -144,6 +167,7 @@ def batch_setup_ui():
                       "One card per reagent set; every set is built for every accepted site."),
                 ui.div(
                     ui.output_ui("reagent_cards"),
+                    ui.output_ui("primer_reports"),
                     ui.div(
                         ui.input_action_button("add_set", "＋ Add reagent set",
                                                class_="btn-sm btn-outline-primary"),

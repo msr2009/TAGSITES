@@ -44,6 +44,7 @@ from reagent_sequences import (  # noqa: E402
     design_pcr_primers,
     load_tags,
     phos_sides,
+    strip_phos,
     reconstruct_wt_arms,
     truncate_arms,
     truncate_arms_with_tolerance,
@@ -57,8 +58,9 @@ ARM_DEFAULTS = {"ha": 1000, "ssodn": 35, "amplicon": 35, "plasmid": 57}
 # defaults for the repair-specific options the Reagents tab exposes as inputs.
 # pcr_mode "basic" designs both binding regions from the template (the original
 # behaviour); "advanced" takes the user's own primers, one arm length and one 5'
-# phosphate choice per primer. Everything outside the Reagents tab leaves
-# pcr_mode at "basic", so the CLI and batch paths are unaffected.
+# phosphate choice per primer. The Reagents tab sets it from its Advanced tab and the
+# batch app from a reagent set's per-insert `primers` (supplied_primer_opts); the CLI
+# leaves it at "basic", so a run that names no primers designs them as it always did.
 OPTION_DEFAULTS = {"pcr_tm": 60.0, "pcr_phos": False, "pcr_fwd_ext": "", "pcr_rev_ext": "",
                    "pcr_mode": "basic", "pcr_arm": None,
                    "pcr_fwd_primer": "", "pcr_rev_primer": "",
@@ -101,6 +103,65 @@ def amplicon_errors(repair, insert, opts, verdicts=None):
         if not verdict["acceptable"]:
             errors.append("{} primer: {}.".format(label, verdict["reason"]))
     return errors
+
+
+def supplied_primer_opts(base, primers, arm_len):
+    """Bundle options for one insert's supplied PCR primers, or `base` unchanged.
+
+    `primers` is one {"fwd", "rev", "max_mismatch"} entry (batch_state keeps them per
+    insert name). With no entry, or either primer blank, the options stay in basic mode
+    so that insert is auto-designed exactly as before — only a complete pair switches
+    the set to advanced.
+    """
+    opts = {**OPTION_DEFAULTS, **(base or {})}
+    fwd = strip_phos((primers or {}).get("fwd", "")).strip().upper()
+    rev = strip_phos((primers or {}).get("rev", "")).strip().upper()
+    if not (fwd and rev):
+        return opts
+    opts.update({"pcr_mode": "advanced", "pcr_fwd_primer": fwd, "pcr_rev_primer": rev,
+                 "pcr_fwd_arm": int(arm_len), "pcr_rev_arm": int(arm_len),
+                 "pcr_max_mismatch": int((primers or {}).get("max_mismatch", 0) or 0)})
+    return opts
+
+
+def primer_report(insert, opts):
+    """[(level, text)] describing both supplied primers against the template.
+
+    level is one of ok / error / warn / hint, so a caller renders it with its own
+    classes. Shared by the Reagents tab's live report and the batch Setup card, so the
+    two can never describe the same primers differently.
+    """
+    lines = []
+    if not (opts.get("pcr_fwd_primer") or opts.get("pcr_rev_primer")):
+        return [("hint", "Enter both primers to check them against the template.")]
+    verdicts = primer_verdicts(insert, opts) if insert else None
+    for side, label in (("fwd", "Forward"), ("rev", "Reverse")):
+        primer = strip_phos(opts.get("pcr_{}_primer".format(side), ""))
+        if not primer:
+            lines.append(("error", "✖ {} primer: no sequence entered.".format(label)))
+            continue
+        if verdicts is None:
+            continue
+        verdict = verdicts[side]
+        if not verdict["found"]:
+            lines.append(("error", "✖ {}: {}.".format(label, verdict["reason"])))
+            continue
+        where = "binds template {}–{} ({} strand), {} mismatch{}, Tm {:.1f} °C".format(
+            verdict["start"] + 1, verdict["end"], verdict["strand"],
+            verdict["mismatches"], "" if verdict["mismatches"] == 1 else "es", verdict["tm"])
+        lines.append(("ok" if verdict["acceptable"] else "error",
+                      "{} {}: {}.".format("✔" if verdict["acceptable"] else "✖", label, where)))
+        if not verdict["acceptable"]:
+            lines.append(("error", "   {}.".format(verdict["reason"])))
+        if verdict["unmatched_5p"]:
+            lines.append(("hint", "   {} nt 5′ tail not in the template (overhang).".format(
+                verdict["unmatched_5p"])))
+        if verdict["omitted_bases"]:
+            lines.append(("warn", "⚠ {} primer binds {} nt inside the template — the amplicon "
+                                  "omits those tag bases.".format(label, verdict["omitted_bases"])))
+    if not insert:
+        lines.append(("warn", "⚠ No template to check against — set the insert sequence."))
+    return lines
 
 
 def prepend_ext(seq, ext):

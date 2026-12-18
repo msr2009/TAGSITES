@@ -70,6 +70,19 @@ Work down the numbered panels.
    type and inserts); a single set keeps the flat layout. With a batch open, **Apply to open
    batch** rewrites just its reagent sets — sites, guides and statuses are untouched, so a
    finished batch gains a second reagent type without re-marking anything.
+
+   A **PCR amplicon** set also takes **your own PCR primers**, one forward/reverse pair per
+   insert. Left blank, both binding regions are designed from the tag template as before —
+   enter a pair when that design is poor. It can be: the binding region is anchored at the
+   template's ends, so on a template whose ends are GC-rich (attL/attR runs 82%) every
+   candidate of 18 nt or more sits above the Tm ceiling, primer3 returns nothing and the
+   fallback emits a ~17 nt primer that amplifies badly. Each pair is checked against that
+   insert's template as it is typed — strand, mismatches, binding Tm, any 5′ overhang, and
+   any tag bases the amplicon would omit when a primer binds inside the template. A pair that
+   does not anneal, or only one primer of a pair, blocks **Create batch** / **Apply to open
+   batch** with the reason, so a bad pair is caught before the review rather than at Output.
+   The homology arm, the 5′ phosphate rule and the reagent names are unchanged; the oligos
+   TSV's notes column records where each primer binds.
 4. **Suggested sites**: how many sites to suggest per protein (default 2) and the masks.
    *Position*: no N-terminus, no C-terminus, guide cut within N bp. *Annotation*: constitutive
    sites only, signal / transit peptide and transmembrane (on by default), Pfam domains, all
